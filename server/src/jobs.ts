@@ -1,0 +1,16 @@
+// Background work. An advisory lock keeps a second instance from doubling up.
+import { pool } from './db.ts';
+import { settlePending } from './provider.ts';
+import { runReturns } from './returns.ts';
+import { deliverEmails, emailLive } from './email.ts';
+export function startJobs() {
+  async function exclusive(key: number, fn: () => Promise<unknown>) {
+    const c = await pool.connect();
+    try { if ((await c.query('SELECT pg_try_advisory_lock($1) ok', [key])).rows[0].ok) try { await fn(); } finally { await c.query('SELECT pg_advisory_unlock($1)', [key]); } } finally { c.release(); }
+  }
+  const every = (ms: number, key: number, fn: () => Promise<unknown>) => { let busy = false; return setInterval(() => { if (busy) return; busy = true; exclusive(key, fn).catch(console.error).finally(() => { busy = false; }); }, ms); };
+  const hourly = () => exclusive(72, () => runReturns()).then(() => pool.query(`DELETE FROM sessions WHERE expires_at<now()`)).then(() => pool.query('DELETE FROM webauthn_challenges WHERE expires_at<now()')).catch(console.error);
+  const timers = [every(3000, 71, () => settlePending()), ...(emailLive ? [every(2000, 73, () => deliverEmails())] : []), setInterval(hourly, 3600_000)];
+  hourly();
+  return () => timers.forEach(clearInterval);
+}

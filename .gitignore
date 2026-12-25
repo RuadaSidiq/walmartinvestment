@@ -5,3 +5,4 @@ dist/
 .demo-credentials
 backups/
 e2e/shots/
+.netlify

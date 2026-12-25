@@ -8,6 +8,8 @@ pg.types.setTypeParser(20, v => {            // bigint: all amounts stay well be
 pg.types.setTypeParser(1700, v => Number(v)); // numeric (sum of bigint)
 pg.types.setTypeParser(1082, v => v);         // date stays YYYY-MM-DD
 export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 15 });
+// Free databases close idle connections. The pool replaces them; without this the process would exit.
+pool.on('error', e => console.error('Database connection closed:', e.message));
 export type Db = pg.Pool | pg.PoolClient;
 export type Tx = pg.PoolClient;
 export async function tx<T>(fn: (c: Tx) => Promise<T>): Promise<T> {

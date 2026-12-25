@@ -128,6 +128,7 @@ export function onError(e: any, req: Request, res: Response, _next: NextFunction
   if (e instanceof AppError) return void res.status(e.status).json({ error: { code: e.code, message: e.message, ...(e.extra as object) } });
   if (e.type === 'entity.too.large') return void res.status(413).json({ error: { code: 'too_large', message: 'That upload is too large.' } });
   if (e.type === 'entity.parse.failed') return void res.status(400).json({ error: { code: 'invalid', message: 'Invalid request.' } });
+  if (e.status === 404) return void res.status(404).json({ error: { code: 'not_found', message: 'Not found.' } }); // missing static file
   console.error(req.method, req.path, e);
   res.status(500).json({ error: { code: 'server_error', message: 'Something went wrong. Nothing was charged.' } });
 }

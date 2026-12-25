@@ -1,0 +1,25 @@
+# Free hosting on Netlify with a free Neon PostgreSQL database. See docs/DEPLOYMENT.md.
+[build]
+  command = "npm run build"
+  publish = "web/dist"
+[build.environment]
+  NODE_VERSION = "24"
+# Only a production build may touch the live database.
+[context.production]
+  command = "npm run build && node server/src/prepare.ts"
+[server]
+  region = "fra"
+  includedFiles = ["web/dist/*.html"]
+# Static files skip the app, so they need the same headers it sends.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "same-origin"
+    X-Robots-Tag = "noindex, nofollow"
+    Strict-Transport-Security = "max-age=31536000"
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

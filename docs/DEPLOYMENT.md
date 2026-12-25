@@ -1,8 +1,23 @@
 # Deployment preparation
 
-Nothing has been deployed. The chosen address is `bbwallet.site`: a parked domain with no website or mail. It still needs a server, and verification in Resend before email can be sent from it.
+Nothing has been deployed. The chosen address is `bbwallet.site`: a parked domain with no website or mail. The free route is Netlify for the site with a Neon PostgreSQL database. A VPS setup is kept below as an alternative.
 
-DNS for the site: point the `@` A record at the server; `www` already follows it. The domain currently declares that it sends no mail, which does not affect Resend's own records on its `send` subdomain and DKIM name.
+## Free hosting: Netlify and Neon
+
+`netlify.toml` holds the settings. Netlify's CDN serves the pages and `netlify/server/index.ts` runs the backend on Netlify Server. Each production build updates the database, and the first one adds the sample data.
+
+1. Create a free Neon project (Frankfurt, PostgreSQL 16 or later) and copy its connection string.
+2. On Netlify, import this repository and choose the branch to publish.
+3. Add these variables: `DATABASE_URL`, `ENCRYPTION_KEY`, `WEBHOOK_SECRET`, `SEED_ADMIN_PASSWORD`, and for email `RESEND_API_KEY` and `EMAIL_FROM`. Do not set `NODE_ENV`: the build needs the development packages, and the server sets it itself.
+4. Deploy, then sign in at `/admin`, change the password and turn on two-factor.
+5. Add `bbwallet.site` as the primary domain, set the DNS records Netlify shows, and **deploy again**. The app reads its address when deployed and refuses requests from any other, so the `netlify.app` address stops accepting sign-ins at that point.
+
+Limits, checked December 2026:
+
+- Netlify's free plan has 300 credits a month. The server uses 3 an hour while awake and each production deploy 15, plus a little for traffic. When they run out, **every site in the same Netlify team** pauses until the next month.
+- The server sleeps after 5 idle minutes. The next visit takes a few seconds longer, and queued emails, settlements and returns wait until then.
+- Neon's free plan has 100 compute hours and 1 GB of storage. Its short restore window is not a backup, so run `scripts/backup.sh` too.
+- Netlify Server is in early access until 7 January 2027.
 
 ## Requirements
 
