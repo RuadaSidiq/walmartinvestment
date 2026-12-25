@@ -42,8 +42,15 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - **Sub Super Administrator:** full powers, except over the two top roles and adding to the treasury.
 - **Treasury top-up:** a Super Administrator can add simulated money, with a reason, as a balanced ledger entry.
 
+## Phase 11: Simpler, and ready for a launch switch
+- **Test mode switch** in Settings replaces the fixed demo label. It turns off only when real payments, real identity checks, a clean ledger and a real support email are in place.
+- **Sign-up** asks for name, email, phone and password, with an eye to see the password. The profile is country, address, date of birth and an optional picture. The drawn test ID and made-up SSN are gone: real documents belong with an identity provider.
+- **Approve people:** every new account is listed for staff, and cannot transact until approved.
+- **Sample people** no longer appear when sending. Only people who signed up can be found.
+- **Design:** one job per screen, white panels, softer corners. New public page.
+
 ## Decisions
-- **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The demo label cannot be turned off either.
+- **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The test notice cannot be turned off either.
 - **Currency:** US dollars, one currency, also set in `brand.ts`.
 - **Administrators cannot edit balances.** They send or take back funds, with a reason, through the ledger.
 

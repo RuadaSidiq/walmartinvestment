@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { api, setSignedOut, useAction, useApi } from '../shared/api.ts';
-import { Button, Empty, ErrorNote, Failed, Field, Form, Logo, Spinner } from '../shared/ui.tsx';
+import { Button, Empty, ErrorNote, Failed, Field, Form, Logo, Spinner, Password } from '../shared/ui.tsx';
 import { day } from '../shared/format.ts';
 import { Overview } from './Overview.tsx';
 import { Customer, Customers, Kyc } from './Customers.tsx';
@@ -16,8 +16,8 @@ export type Admin = { id: string; name: string; email: string; role: string; rol
 const Ctx = createContext<{ me: Admin; can: (p: string) => boolean; refresh: () => Promise<void> }>(null!); export const useAdmin = () => useContext(Ctx);
 const NAV: [string, [string, string, string][]][] = [
   ['', [['/', 'Overview', 'overview.view']]],
-  ['Customers', [['/customers', 'All customers', 'customers.view'], ['/kyc', 'Identity checks', 'kyc.review'], ['/fraud', 'Fraud flags', 'transactions.view']]],
-  ['Money', [['/treasury', 'Send demo funds', 'treasury.view'], ['/transactions', 'Transactions', 'transactions.view']]],
+  ['Customers', [['/kyc', 'Approve people', 'kyc.review'], ['/customers', 'All customers', 'customers.view'], ['/fraud', 'Fraud flags', 'transactions.view']]],
+  ['Money', [['/treasury', 'Send funds', 'treasury.view'], ['/transactions', 'Transactions', 'transactions.view']]],
   ['Investments', [['/products', 'Products', 'products.view'], ['/categories', 'Categories', 'products.view'], ['/investments', 'All investments', 'investments.view'], ['/returns', 'Returns and payouts', 'returns.view']]],
   ['Control', [['/reports', 'Reports', 'reports.view'], ['/audit', 'Audit log', 'audit.view'], ['/settings', 'Settings', 'settings.view'], ['/admins', 'Administrators', 'admins.manage'], ['/outbox', 'Message outbox', 'outbox.view']]],
 ];
@@ -25,7 +25,7 @@ function Login({ done }: { done: () => Promise<void> }) {
   const a = useAction(), [mfa, setMfa] = useState(false), [f, set] = useState({ email: '', password: '', code: '' });
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) });
   return <main className="a-login"><Logo /><h1>Administration</h1><ErrorNote e={a.error} /><Form onSubmit={() => a.run(async () => { if (mfa) { await api('/admin/login/totp', { body: { code: f.code } }); return done(); } const r = await api('/admin/login', { body: f }); if (r.mfaRequired) setMfa(true); else await done(); })}>
-    {mfa ? <Field label="Authenticator code"><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus {...bind('code')} /></Field> : <><Field label="Work email"><input type="email" autoComplete="username" {...bind('email')} /></Field><Field label="Password"><input type="password" autoComplete="current-password" {...bind('password')} /></Field></>}<Button type="submit" busy={a.busy}>Sign in</Button></Form><p className="mute sm">Every action you take here is recorded in the audit log.</p></main>;
+    {mfa ? <Field label="Authenticator code"><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus {...bind('code')} /></Field> : <><Field label="Work email"><input type="email" autoComplete="username" {...bind('email')} /></Field><Field label="Password"><Password autoComplete="current-password" {...bind('password')} /></Field></>}<Button type="submit" busy={a.busy}>Sign in</Button></Form><p className="mute sm">Every action you take here is recorded in the audit log.</p></main>;
 }
 export function App() {
   const q = useApi<Admin>('/admin/me'), [out, setOut] = useState(false), [menu, setMenu] = useState(false), loc = useLocation();

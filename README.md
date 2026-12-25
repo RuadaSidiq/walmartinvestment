@@ -1,6 +1,6 @@
 # Crestfield
 
-A working **demonstration** of a wallet and investment platform: a mobile-first customer app, a separate admin dashboard, and a ledger-based backend.
+In **test mode**: no real money moves. A working build of a wallet and investment platform: a mobile-first customer app, a separate admin dashboard, and a ledger-based backend.
 
 **No real money moves.** Payments go to a built-in sandbox, SMS is only recorded, email is sent only if you add a Resend key, and identity documents are generated test files. Every screen, receipt and export says so.
 
@@ -27,10 +27,10 @@ To develop, run `npm run dev:api` and `npm run dev:web` in two terminals.
 ## Try the main story
 
 1. Open an account in the customer app. Its balance is zero.
-2. In the admin dashboard, open **All customers**, choose the new person and **Send demo funds**. The demo treasury starts at $50 billion.
-3. As the customer: verify email, create a PIN and finish the profile with made-up details. Approve it under **Identity checks**.
+2. In the admin dashboard, open **All customers**, choose the new person and **Send funds**. The treasury starts at $50 billion.
+3. As the customer: finish the profile, verify email and create a PIN. Approve them under **Approve people**.
 4. Send money, then invest in a product.
-5. In **Returns and payouts**, use **Move demo clock** to reach maturity, then approve, fund and release the payout.
+5. In **Returns and payouts**, use **Move test date** to reach maturity, then approve, fund and release the payout.
 
 ## Checks
 

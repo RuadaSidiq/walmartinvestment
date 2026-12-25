@@ -11,7 +11,7 @@ const { signUp } = await import('../src/auth.ts');
 const server = (await import('../src/app.ts')).createApp().listen(0); await new Promise(r => server.once('listening', r));
 const url = `http://localhost:${(server.address() as any).port}/api`; after(async () => { server.close(); await pool.end(); });
 const post = (path: string, body: unknown, cookie = '') => fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'crestfield', cookie }, body: JSON.stringify(body) });
-const person = (email: string, fullName = 'Esi Walker') => ({ fullName, email, password: 'made-up-pass-1', confirmPassword: 'made-up-pass-1' });
+const person = (email: string, fullName = 'Esi Walker') => ({ fullName, email, phone: '+0' + Math.floor(1e10 + Math.random() * 8e10), password: 'made-up-pass-1', confirmPassword: 'made-up-pass-1' });
 let sent: any[] = []; const good = async (m: any) => { sent.push(m); return { ok: true }; };
 
 test('sign-up, code and transfer emails are sent; codes stay private', async () => {
@@ -21,7 +21,7 @@ test('sign-up, code and transfer emails are sent; codes stay private', async () 
   assert.equal((await one(pool, `SELECT status FROM message_outbox WHERE body LIKE '$5.00 from Ama M.%' AND channel='email'`)).status, 'held_demo', 'unverified address gets no transfer mail');
   const s = await (await post('/verify/email/send', {}, cookie)).json(); assert.deepEqual(s, { sent: true });
   await pool.query(`UPDATE users SET phone='0244000111' WHERE id=$1`, [u.id]); assert.match((await (await post('/verify/phone/send', {}, cookie)).json()).demoCode, /^\d{6}$/);
-  await deliverEmails(good); assert.equal(sent.length, 2); assert.match(sent[0].subject, /Welcome, Esi/); assert.match(sent[0].body, /Demo: no real money/);
+  await deliverEmails(good); assert.equal(sent.length, 2); assert.match(sent[0].subject, /Welcome, Esi/); assert.match(sent[0].body, /Test mode: no real money/);
   const code = sent[1].body.match(/\d{6}/)[0]; assert.ok(!(await one(pool, 'SELECT body FROM message_outbox WHERE id=$1', [sent[1].id])).body.includes(code));
   assert.ok((await post('/verify/email/confirm', { code }, cookie)).ok);
   await notify(pool, u.id, 'transfer_sent', { to: 'Ama M.', amount: '$5.00', balance: '$9.00', ref: 'X' }); await notify(pool, u.id, 'maturity_soon', { product: 'P', date: 'D' });

@@ -8,12 +8,12 @@ export const ACC = {
   treasury: '3000', realised: '3200', fees: '4000', exitFees: '4100', returnsExpense: '5000',
 } as const;
 export const CHART: [string, string, string, 'D' | 'C'][] = [
-  ['1000', 'Demo cash and settlement', 'asset', 'D'],
+  ['1000', 'Cash and settlement', 'asset', 'D'],
   ['2100', 'Investment principal held', 'liability', 'C'],
   ['2150', 'Investment applications on hold', 'liability', 'C'],
   ['2200', 'Accrued returns payable', 'liability', 'C'],
   ['2300', 'External payments clearing', 'liability', 'C'],
-  ['3000', 'Demo treasury', 'equity', 'C'],
+  ['3000', 'Treasury', 'equity', 'C'],
   ['3200', 'Returns funding used', 'equity', 'C'],
   ['4000', 'Fee revenue', 'revenue', 'C'],
   ['4100', 'Early withdrawal fee revenue', 'revenue', 'C'],
@@ -37,7 +37,7 @@ export async function post(c: Tx, transactionId: string | null, description: str
       await c.query('INSERT INTO ledger_entries(journal_id,account_id,side,amount,balance_after) VALUES ($1,$2,$3,$4,0)', [j.id, id[code], side, amount]);
     } catch (e: any) {
       if (e.constraint === 'ledger_accounts_balance_check')
-        throw new AppError(422, 'insufficient_funds', code.startsWith('wallet:') ? 'There is not enough money in the wallet for this.' : code === ACC.treasury ? 'The demo treasury does not have enough funds.' : code.startsWith('pool:') ? 'The product does not have enough funded returns for this payout.' : 'Insufficient funds in ledger account ' + code);
+        throw new AppError(422, 'insufficient_funds', code.startsWith('wallet:') ? 'There is not enough money in the wallet for this.' : code === ACC.treasury ? 'The treasury does not have enough funds.' : code.startsWith('pool:') ? 'The product does not have enough funded returns for this payout.' : 'Insufficient funds in ledger account ' + code);
       throw e;
     }
   }

@@ -1,5 +1,5 @@
 {
-  "id": "/", "name": "Crestfield (demo)", "short_name": "Crestfield", "description": "A demonstration wallet. No real money.",
+  "id": "/", "name": "Crestfield", "short_name": "Crestfield", "description": "Send, save and invest from one account.",
   "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait", "background_color": "#F5F7F5", "theme_color": "#0B2419", "lang": "en",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },

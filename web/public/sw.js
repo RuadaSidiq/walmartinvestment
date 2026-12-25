@@ -19,7 +19,7 @@ self.addEventListener('fetch', e => {
 const tell = async m => { for (const c of await self.clients.matchAll({ type: 'window' })) c.postMessage(m); };
 self.addEventListener('push', e => {
   let n = {}; try { n = e.data.json(); } catch { /* an empty push still has to show something */ }
-  e.waitUntil(Promise.all([tell({ type: 'news' }), self.registration.showNotification(n.title || 'Crestfield (demo)', { body: n.body || 'Open the app to see what changed.', icon: '/icons/icon-192.png', badge: '/icons/badge.png', tag: n.id ? 'n' + n.id : undefined, data: { link: n.link } })]));
+  e.waitUntil(Promise.all([tell({ type: 'news' }), self.registration.showNotification(n.title || 'Crestfield', { body: n.body || 'Open the app to see what changed.', icon: '/icons/icon-192.png', badge: '/icons/badge.png', tag: n.id ? 'n' + n.id : undefined, data: { link: n.link } })]));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

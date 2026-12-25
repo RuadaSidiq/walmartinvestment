@@ -8,7 +8,8 @@ import { audit } from './audit.ts';
 // Only a name, a picture and the end of the account number ever leave here.
 const PERSON = `u.id, p.first_name||' '||p.last_name AS name, p.photo, p.kyc_status='approved' AS verified, right(p.account_number,4) AS tail`;
 const FROM = 'users u JOIN customer_profiles p ON p.user_id=u.id';
-const CAN = `u.status='active' AND NOT 'receive'=ANY(p.restrictions) AND u.id<>$1`;
+// The built-in sample people never appear, so every name is someone who signed up.
+const CAN = `u.status='active' AND NOT u.is_demo AND NOT 'receive'=ANY(p.restrictions) AND u.id<>$1`;
 export async function findPerson(me: string, where: string, value: string) {
   const u = await one(pool, `SELECT ${PERSON}, u.status, p.account_number, p.restrictions FROM ${FROM} WHERE ${where}`, [value]);
   if (!u || u.status !== 'active') throw new AppError(404, 'no_recipient', 'No active customer was found for those details.');
@@ -49,10 +50,8 @@ r.get('/people', requireProfile, async (req, res) => {
   const recent = await many(pool, `SELECT ${PERSON} FROM transactions t JOIN ${FROM} ON u.id=CASE WHEN t.user_id=$1 THEN t.counterparty_user_id ELSE t.user_id END
     WHERE t.type='transfer_internal' AND t.status='completed' AND (t.user_id=$1 OR t.counterparty_user_id=$1) AND ${CAN} GROUP BY u.id, p.user_id ORDER BY max(t.created_at) DESC LIMIT 8`, [me]);
   const saved = await many(pool, `SELECT ${PERSON} FROM beneficiaries b JOIN ${FROM} ON p.account_number=b.account WHERE b.user_id=$1 AND b.method='internal' AND ${CAN} ORDER BY b.label LIMIT 20`, [me]);
-  // Real customers are never listed unprompted; only the sample people are.
-  const sample = await many(pool, `SELECT ${PERSON} FROM ${FROM} WHERE u.is_demo AND p.discoverable AND ${CAN} ORDER BY p.first_name LIMIT 12`, [me]);
   const seen = new Set(recent.map(x => x.id));
-  res.json({ recent, suggested: [...saved, ...sample].filter(x => !seen.has(x.id) && seen.add(x.id)).slice(0, 10) });
+  res.json({ recent, suggested: saved.filter(x => !seen.has(x.id)).slice(0, 10) });
 });
 r.get('/people/search', requireProfile, async (req, res) => {
   hit('people:' + req.user.id, 150, 600); // plenty for typing names, too few to copy the customer list

@@ -54,7 +54,7 @@ Losing `ENCRYPTION_KEY` makes stored authenticator secrets unreadable, so back i
 
 ## Email
 
-With a Resend key set, these are really sent: the welcome email, email verification and password reset codes, and transfer and demo-funds messages. Transfer messages go only to verified addresses. Everything else, and all SMS, stays in the admin outbox. Emailed codes are hidden from staff and erased after sending. Verify the domain in Resend first, or every send is refused; the outbox shows the reason.
+With a Resend key set, these are really sent: the welcome email, email verification and password reset codes, and approval, transfer and funds messages. Transfer messages go only to verified addresses. Everything else, and all SMS, stays in the admin outbox. Emailed codes are hidden from staff and erased after sending. Verify the domain in Resend first, or every send is refused; the outbox shows the reason.
 
 Passkeys belong to a domain: changing it means customers add their devices again.
 
@@ -73,4 +73,6 @@ Back up at least daily, copy dumps off the server, and rehearse a restore monthl
 
 ## Before any real money
 
-This demo must not take real payments or investments as it stands. First: the regulatory authorisations for payments and for offering investments in each country, provider and custody agreements, real identity and sanctions checks, legal review of product terms, an independent security test, shared rate limiting, monitoring and on-call cover, and tested disaster recovery.
+**To go live**, a developer adds a payment adapter and an identity provider in `server/src/provider.ts` and marks each in `LIVE`, on a new empty database without the opening treasury in `baseline.ts`. Then a Super Administrator sets the support email and turns test mode off in Settings. Every notice, on screens, emails, receipts and exports, goes with it.
+
+The platform must not take real payments or investments as it stands. First: the regulatory authorisations for payments and for offering investments in each country, provider and custody agreements, real identity and sanctions checks, legal review of product terms, an independent security test, shared rate limiting, monitoring and on-call cover, and tested disaster recovery.

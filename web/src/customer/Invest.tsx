@@ -6,22 +6,22 @@ import { Progress } from '../shared/charts.tsx';
 import { cents, day, FREQ, METHOD, money, nice, pct, rate, rateNote, short, term, TYPE } from '../shared/format.ts';
 import { useMe } from './App.tsx';
 import { NeedPin } from './Money.tsx';
-import { NeedProfile, needsProfile } from './Finish.tsx';
+import { NeedProfile, notReady } from './Finish.tsx';
 export const Risk = ({ r }: { r: string }) => <span className={'risk ' + r}><i /><i /><i />{nice(r)} risk</span>;
 export const ProductRow = ({ p }: { p: any }) => <Link to={'/invest/' + p.id} className="offer"><div className="plate"><Art id={p.image_id} seed={p.name} filled={p.taken / p.capacity} /></div><div className="what"><h3>{p.name}</h3><small>{p.category}, {TYPE[p.product_type].toLowerCase()}</small></div>
   <div className="fig"><b className="num">{rate(p)}</b><small>{rateNote(p)}</small></div><div className="fig"><b>{term(p)}</b><small>{p.frequency === 'maturity' ? 'paid at maturity' : FREQ[p.frequency].toLowerCase() + ' returns'}</small></div><div className="fig"><b className="num">{money(p.min_amount).replace('.00', '')}</b><small>{p.status === 'paused' ? 'minimum. Paused' : p.available < p.min_amount ? 'minimum. Full' : `minimum, ${short(p.available)} left`}</small></div><Risk r={p.risk} /></Link>;
 const days = (p: any) => p.duration_unit === 'days' ? p.duration_value : p.duration_value * 30;
 export function InvestList() {
-  const q = useApi('/products'), [f, set] = useState({ cat: '', dur: '', min: '', ret: '', sort: 'new' });
+  const q = useApi('/products'), [more, setMore] = useState(false), [f, set] = useState({ cat: '', dur: '', min: '', ret: '', sort: 'new' });
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) });
   const rows = useMemo(() => (q.data?.rows ?? []).filter((p: any) => (!f.cat || p.category === f.cat) && (!f.dur || (f.dur === 's' ? days(p) <= 180 : f.dur === 'm' ? days(p) > 180 && days(p) <= 365 : days(p) > 365)) && (!f.min || p.min_amount <= Number(f.min)) && (!f.ret || (p.method !== 'fixed' && p.rate_bps >= Number(f.ret))))
     .sort((a: any, b: any) => f.sort === 'min' ? a.min_amount - b.min_amount : f.sort === 'dur' ? days(a) - days(b) : f.sort === 'ret' ? b.rate_bps - a.rate_bps : 0), [q.data, f]);
-  return <div className="stack"><div><h1>Invest</h1><p className="mute">Projected returns are illustrations, not promises. Every product here is simulated. Shaded plots show how much has been taken up.</p></div>
-    <div className="filters"><Field label="Category"><select {...bind('cat')}><option value="">All categories</option>{[...new Set<string>((q.data?.rows ?? []).map((p: any) => p.category))].sort().map(c => <option key={c}>{c}</option>)}</select></Field>
+  return <div className="stack"><div><h1>Invest</h1><p className="mute">Projected returns are not guaranteed.</p></div>
+    <div className={'filters fold' + (more ? ' open' : '')}><Field label="Category"><select {...bind('cat')}><option value="">All categories</option>{[...new Set<string>((q.data?.rows ?? []).map((p: any) => p.category))].sort().map(c => <option key={c}>{c}</option>)}</select></Field>
       <Field label="Duration"><select {...bind('dur')}><option value="">Any length</option><option value="s">Up to 6 months</option><option value="m">7 to 12 months</option><option value="l">Over a year</option></select></Field>
       <Field label="Minimum amount"><select {...bind('min')}><option value="">Any minimum</option><option value="10000">$100 or less</option><option value="50000">$500 or less</option><option value="100000">$1,000 or less</option></select></Field>
       <Field label="Projected rate"><select {...bind('ret')}><option value="">Any rate</option><option value="500">5% or more</option><option value="1000">10% or more</option></select></Field>
-      <Field label="Sort by"><select {...bind('sort')}><option value="new">Newest</option><option value="ret">Highest rate</option><option value="min">Lowest minimum</option><option value="dur">Shortest</option></select></Field></div>
+      <Field label="Sort by"><select {...bind('sort')}><option value="new">Newest</option><option value="ret">Highest rate</option><option value="min">Lowest minimum</option><option value="dur">Shortest</option></select></Field>{!more && <Button kind="ghost" onClick={() => setMore(true)}>Filters</Button>}</div>
     <Loaded q={q}>{() => rows.length ? <div className="offers">{rows.map((p: any) => <ProductRow key={p.id} p={p} />)}</div> : <Empty title="No matches" action={<Button kind="ghost" onClick={() => set({ cat: '', dur: '', min: '', ret: '', sort: 'new' })}>Clear filters</Button>}>Try a wider filter.</Empty>}</Loaded></div>;
 }
 export const Schedule = ({ lines }: { lines: any[] }) => <div className="table-wrap"><table><thead><tr><th>Date</th><th className="n">Return</th><th className="n">Principal</th></tr></thead><tbody>{lines.map(l => <tr key={l.seq}><td>{day(l.due_date)}</td><td className="n">{money(l.return_amount)}</td><td className="n">{l.principal_amount ? money(l.principal_amount) : 'None'}</td></tr>)}</tbody></table></div>;
@@ -36,10 +36,10 @@ export function Product() {
     <section className="card stack"><div className="between"><h2>Capacity</h2><span className="mute sm">{money(p.available)} of {money(p.capacity)} left</span></div><Progress value={p.taken} max={p.capacity} label="Capacity taken" /></section>
     <section className="card"><h2>Terms and conditions</h2><p className="pre sm terms">{p.terms}</p><p className="mute sm">Version {p.version}. Your investment keeps the version you accept.</p></section></div>
     <aside><section className="card stack"><h2>Invest in this</h2>{p.status !== 'published' ? <Notice>New investments are paused.</Notice> : p.available < p.min_amount ? <Notice>This opportunity is full.</Notice> : <>
-      {needsProfile(me.user) ? <NeedProfile next={'/invest/' + p.id} /> : me.user.kycStatus !== 'approved' && <Notice tone="warn">Your profile is being reviewed. You can invest once it is approved.</Notice>}
+      {notReady(me.user) && <NeedProfile next={'/invest/' + p.id} />}
       <Form onSubmit={quote}><Field label="Amount" error={amountError(amt)} hint={ov.data && `${money(ov.data.available)} available in your wallet`}><MoneyInput big value={amt} onChange={v => { setAmt(v); setCalc(null); }} /></Field>{!open && <ErrorNote e={a.error} />}<Button type="submit" kind={calc ? 'ghost' : 'primary'} busy={a.busy && !open} disabled={!cents(amt)}>Calculate</Button></Form>
       {calc && <><Rows items={[['Principal', money(calc.principal)], ['Projected return', money(calc.total)], ['Projected total', <b className="total">{money(calc.maturityValue)}</b>], ['Matures', day(calc.end)]]} /><details><summary>Payment schedule ({calc.lines.length})</summary><Schedule lines={calc.lines} /></details><Button onClick={() => { setKey(newKey()); a.setError(null); setPin(''); setOpen(true); }}>Review and invest</Button></>}</>}</section></aside>
     {open && <Modal title="Confirm investment" onClose={() => setOpen(false)}><Form onSubmit={() => buy(p)}><Rows items={[['Product', `${p.name} (terms v${p.version})`], ['From wallet', money(calc.principal)], ['Projected return', money(calc.total)], ['Matures', day(calc.end)], ['Risk', <Risk r={p.risk} />]]} />
-      <Notice tone="warn">The projected return is an estimate. The actual return can be lower. This is a simulated investment.</Notice><Check2 checked={agree} onChange={setAgree}>I have read the terms and conditions and understand the risks.</Check2>{!me.user.hasPin && <NeedPin />}
+      <Notice tone="warn">The projected return is an estimate. The actual return can be lower.</Notice><Check2 checked={agree} onChange={setAgree}>I have read the terms and conditions and understand the risks.</Check2>{!me.user.hasPin && <NeedPin />}
       <Field label="Transaction PIN"><PinInput value={pin} onChange={setPin} /></Field><ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={!agree || pin.length !== 4}>Invest {money(calc.principal)}</Button></Form></Modal>}</div>}</Loaded>;
 }

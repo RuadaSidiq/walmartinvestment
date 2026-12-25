@@ -17,7 +17,7 @@ import { approvePayout, releasePayout, runReturns } from './returns.ts';
 import { buildSchedule } from './calc.ts';
 import { ledgerHealth, REPORTS, runReport } from './reports.ts';
 import { cell, reportPdf, statementPdf } from './pdf.ts';
-import { DEMO_LABEL } from './brand.ts';
+import { modeChange, notice, readiness, requireTest, testMode } from './mode.ts';
 
 export const adminRoutes = Router();
 const r = adminRoutes;
@@ -59,7 +59,7 @@ r.get('/overview', can('overview.view'), async (_req, res) => {
     one(pool, `SELECT coalesce(sum(principal) FILTER (WHERE status IN ('active','matured','pending_approval')),0) invested, count(*) FILTER (WHERE status='active') active, count(*) FILTER (WHERE status IN ('matured','completed')) matured, coalesce(sum(accrued_return-paid_return) FILTER (WHERE status IN ('active','matured')),0) accrued FROM investments`),
     one(pool, `SELECT coalesce(sum(return_amount+principal_amount) FILTER (WHERE status='paid'),0) paid, coalesce(sum(return_amount+principal_amount) FILTER (WHERE status<>'paid'),0) pending FROM payouts`),
     one(pool, `SELECT coalesce(sum(balance) FILTER (WHERE code LIKE 'wallet:%'),0) wallets, coalesce(sum(balance) FILTER (WHERE type='revenue'),0) revenue, coalesce(sum(balance) FILTER (WHERE code='3000'),0) treasury, coalesce(sum(balance) FILTER (WHERE code='1000'),0) cash FROM ledger_accounts`),
-    one(pool, `SELECT (SELECT count(*) FROM kyc_records WHERE status='pending') kyc, (SELECT count(*) FROM approval_requests WHERE status='pending') approvals, (SELECT count(*) FROM investments WHERE status='pending_approval') investments, (SELECT count(*) FROM payouts WHERE status IN ('awaiting_approval','approved','failed')) payouts, (SELECT count(*) FROM fraud_flags WHERE status='open') fraud`),
+    one(pool, `SELECT (SELECT count(*) FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE p.kyc_status IN ('none','pending') AND NOT u.is_demo AND u.status='active') kyc, (SELECT count(*) FROM approval_requests WHERE status='pending') approvals, (SELECT count(*) FROM investments WHERE status='pending_approval') investments, (SELECT count(*) FROM payouts WHERE status IN ('awaiting_approval','approved','failed')) payouts, (SELECT count(*) FROM fraud_flags WHERE status='open') fraud`),
     many(pool, `SELECT d::date "day", (SELECT count(*) FROM users WHERE created_at<d+interval '1 day') value FROM generate_series(current_date-29,current_date,interval '1 day') d ORDER BY 1`),
     many(pool, `SELECT d::date "day", coalesce(sum(t.amount) FILTER (WHERE t.type='deposit'),0) deposits, coalesce(sum(t.amount) FILTER (WHERE t.type='withdrawal'),0) withdrawals, coalesce(sum(t.amount) FILTER (WHERE t.type LIKE 'transfer%'),0) transfers
       FROM generate_series(current_date-13,current_date,interval '1 day') d LEFT JOIN transactions t ON t.created_at>=d AND t.created_at<d+interval '1 day' AND t.status='completed' GROUP BY d ORDER BY d`),
@@ -96,7 +96,7 @@ r.get('/customers/:id', can('customers.view'), async (req, res) => {
     many(pool, 'SELECT * FROM fraud_flags WHERE user_id=$1 ORDER BY id DESC', [id]),
     many(pool, 'SELECT n.id, n.body, n.created_at, a.name who FROM customer_notes n JOIN admin_users a ON a.id=n.admin_id WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 50', [id])]);
   if (see) await audit(pool, actor(req), 'customer.sensitive_viewed', ['customer', id]);
-  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, document_number_enc: undefined, document_number: see ? decrypt(k.document_number_enc) : '••••', test_ssn_last4: see ? k.test_ssn_last4 : null })), transactions: tx, entries, investments: inv, activity, flags, notes, limits: await limitsFor(u), levelName: (await getSetting('levels'))[levelOf(u)].name });
+  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, document_number_enc: undefined, document_number: see ? k.document_number_enc && decrypt(k.document_number_enc) : '••••', test_ssn_last4: see ? k.test_ssn_last4 : null })), transactions: tx, entries, investments: inv, activity, flags, notes, limits: await limitsFor(u), levelName: (await getSetting('levels'))[levelOf(u)].name });
 });
 r.post('/customers/:id/status', can('customers.manage'), async (req, res) => {
   const id = uuid(req.params.id), d = parse(z.object({ status: z.enum(['active', 'suspended']), reason: text(5, 300, 'Reason') }), req.body);
@@ -150,7 +150,7 @@ r.post('/customers/:id/actions', can('customers.manage'), async (req, res) => {
     const a = ACTIONS[d.action];
     if (a) await c.query(a.sql, [id]);
     if (d.action === 'recheck_id') {
-      if (!(await c.query(`UPDATE customer_profiles SET kyc_status='rejected' WHERE user_id=$1 AND kyc_status IN ('approved','pending')`, [id])).rowCount) throw conflict('There is no identity check to repeat.');
+      if (!(await c.query(`UPDATE customer_profiles SET kyc_status='rejected' WHERE user_id=$1 AND kyc_status IN ('approved','pending')`, [id])).rowCount) throw conflict('There is no profile review to repeat.');
       await c.query(`UPDATE kyc_records SET status='rejected', reason=$2, reviewed_by=$3, reviewed_at=now() WHERE id=(SELECT id FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1)`, [id, d.reason, req.admin.id]);
       await notify(c, id, 'kyc_rejected', { reason: d.reason }, '/profile');
     }
@@ -184,32 +184,35 @@ r.post('/customers/:id/notes', can('customers.manage'), async (req, res) => {
   await pool.query('INSERT INTO customer_notes(user_id,admin_id,body) VALUES ($1,$2,$3)', [id, req.admin.id, d.body]);
   await audit(pool, actor(req), 'customer.note_added', ['customer', id]); res.status(201).json({ ok: true });
 });
+/** Everyone who signed up and cannot transact yet, whether or not they have filled in their profile. */
 r.get('/kyc', can('kyc.review'), async (req, res) => {
-  const w = new Where().add('k.status=?', req.query.status || 'pending');
-  const out = await page(req, `k.*, p.first_name, p.last_name, p.date_of_birth, p.address, p.city, p.country`, 'kyc_records k JOIN customer_profiles p ON p.user_id=k.user_id', w, 'k.created_at');
-  res.json({ ...out, rows: out.rows.map(k => ({ ...k, document_number_enc: undefined, document_number: decrypt(k.document_number_enc) })) });
+  const s = String(req.query.status || 'waiting'), w = new Where().add('p.kyc_status = ANY(?)', s === 'waiting' ? ['pending', 'none'] : [s]); w.add('NOT u.is_demo AND u.status=?', 'active');
+  res.json(await page(req, `u.id, u.email, u.phone, u.created_at, p.first_name, p.last_name, p.photo, p.kyc_status, p.date_of_birth, p.address, p.city, p.country`, 'users u JOIN customer_profiles p ON p.user_id=u.id', w, `(p.kyc_status='pending') DESC, u.created_at DESC`));
 });
 r.post('/kyc/:id/decide', can('kyc.review'), async (req, res) => {
   const d = parse(z.object({ approve: z.boolean(), reason: z.string().trim().max(300).default('') }), req.body), id = uuid(req.params.id);
   if (!d.approve && d.reason.length < 5) throw bad('Give the customer a reason.');
   await tx(async c => {
-    const s = d.approve ? 'approved' : 'rejected';
-    const k = await one(c, `UPDATE kyc_records SET status=$2, reason=$3, reviewed_by=$4, reviewed_at=now() WHERE id=$1 AND status='pending' RETURNING user_id`, [id, s, d.reason || null, req.admin.id]);
-    if (!k) throw conflict('This check was already decided.');
-    await c.query('UPDATE customer_profiles SET kyc_status=$2 WHERE user_id=$1', [k.user_id, s]);
-    await notify(c, k.user_id, 'kyc_' + s, { reason: d.reason }, '/profile');
-    await audit(c, actor(req), 'kyc.' + s, ['kyc', id], { userId: k.user_id, reason: d.reason });
+    await lock(c, 'kyc', id);
+    const s = d.approve ? 'approved' : 'rejected', p = await one(c, 'SELECT kyc_status FROM customer_profiles WHERE user_id=$1 FOR UPDATE', [id]);
+    if (!p) throw missing('Customer not found.');
+    if (p.kyc_status === s || (!d.approve && p.kyc_status !== 'pending' && p.kyc_status !== 'none')) throw conflict('This person was already decided.');
+    const k = await c.query(`UPDATE kyc_records SET status=$2, reason=$3, reviewed_by=$4, reviewed_at=now() WHERE user_id=$1 AND status='pending'`, [id, s, d.reason || null, req.admin.id]);
+    if (!k.rowCount) await c.query(`INSERT INTO kyc_records(user_id,document_type,status,reason,reviewed_by,reviewed_at) VALUES ($1,'Profile details',$2,$3,$4,now())`, [id, s, d.reason || null, req.admin.id]);
+    await c.query('UPDATE customer_profiles SET kyc_status=$2 WHERE user_id=$1', [id, s]);
+    await notify(c, id, 'kyc_' + s, { reason: d.reason }, d.approve ? '/send' : '/finish-profile');
+    await audit(c, actor(req), 'kyc.' + s, ['customer', id], { previous: p.kyc_status, reason: d.reason });
   });
   res.json({ ok: true });
 });
 
-// ── Treasury: sending demo funds ──
+// ── Treasury: sending funds ──
 async function moveTreasury(c: Tx, req: Request, d: { userId: string; direction: 'credit' | 'debit'; amount: number; reason: string }, reference: string, preparedBy: string) {
   const u = await one(c, 'SELECT p.first_name, p.last_name, p.account_number FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE u.id=$1', [d.userId]);
   if (!u) throw missing('Customer not found.');
   const credit = d.direction === 'credit', w = walletCode(d.userId);
   const t = await insertTx(c, { type: credit ? 'treasury_credit' : 'treasury_debit', kind: 'ADJ', reference, status: 'completed', userId: d.userId, amount: d.amount, admin: preparedBy, description: credit ? 'Demo funds from the platform' : 'Wallet adjustment', metadata: { note: d.reason } });
-  await post(c, t.id, `${credit ? 'Demo funds sent' : 'Wallet adjustment'}: ${d.reason}`, credit ? [[ACC.treasury, 'D', d.amount], [w, 'C', d.amount]] : [[w, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
+  await post(c, t.id, `${credit ? 'Funds sent' : 'Wallet adjustment'}: ${d.reason}`, credit ? [[ACC.treasury, 'D', d.amount], [w, 'C', d.amount]] : [[w, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
   if (credit) await requireRoom(c, d.userId, 'That would take the customer over the maximum balance set for the account. Raise the maximum first.');
   await notify(c, d.userId, credit ? 'funds_received' : 'funds_removed', { amount: fmt(d.amount), ref: reference, reason: d.reason }, '/activity/' + t.id);
   await audit(c, actor(req), credit ? 'treasury.sent' : 'treasury.removed', ['customer', d.userId], { amount: d.amount, reference, reason: d.reason, preparedBy });
@@ -223,15 +226,16 @@ r.get('/treasury', can('treasury.view'), async (_req, res) => res.json({
   recent: await many(pool, `SELECT t.id, t.reference, t.type, t.amount, t.created_at, t.metadata->>'note' note, a.name admin, p.first_name||' '||p.last_name customer FROM transactions t LEFT JOIN admin_users a ON a.id=t.created_by_admin LEFT JOIN customer_profiles p ON p.user_id=t.user_id WHERE t.type IN ('treasury_credit','treasury_debit','pool_funding','opening','treasury_topup') ORDER BY t.created_at DESC LIMIT 50`),
 }));
 r.post('/treasury/topup', can('treasury.topup'), async (req, res) => {
+  await requireTest(); // live money can only come from a payment provider
   const d = parse(z.object({ amount, reason }), req.body), reference = 'CF-TOP-' + sha256(req.admin.id + idemKey(req)).slice(0, 12).toUpperCase();
   const balance = await tx(async c => {
     await lock(c, 'adj', reference);
     const done = await one(c, 'SELECT amount FROM transactions WHERE reference=$1', [reference]);
     if (done && done.amount !== d.amount) throw conflict('That request key was already used.', 'idempotency_mismatch');
     if (!done) {
-      const t = await insertTx(c, { type: 'treasury_topup', kind: 'TOP', reference, status: 'completed', amount: d.amount, admin: req.admin.id, description: 'Simulated treasury top-up', metadata: { note: d.reason } });
-      await post(c, t.id, 'Simulated treasury top-up: ' + d.reason, [[ACC.cash, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
-      if (await balanceOf(c, ACC.cash) > 1e15) throw conflict('The demo treasury can hold up to $10 trillion.'); // keeps every total exact
+      const t = await insertTx(c, { type: 'treasury_topup', kind: 'TOP', reference, status: 'completed', amount: d.amount, admin: req.admin.id, description: 'Treasury top-up', metadata: { note: d.reason } });
+      await post(c, t.id, 'Treasury top-up: ' + d.reason, [[ACC.cash, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
+      if (await balanceOf(c, ACC.cash) > 1e15) throw conflict('The treasury can hold up to $10 trillion.'); // keeps every total exact
       await audit(c, actor(req), 'treasury.topped_up', ['transaction', t.id], { amount: d.amount, reference, reason: d.reason });
     }
     return balanceOf(c, ACC.treasury);
@@ -438,7 +442,7 @@ r.get('/investments/:id', can('investments.view'), async (req, res) => {
   res.json({ ...i, customer: await nameOf(i.user_id), accruals: await many(pool, 'SELECT as_of, amount FROM accrued_returns WHERE investment_id=$1 ORDER BY as_of DESC LIMIT 60', [i.id]),
     audit: await many(pool, `SELECT l.*, a.name who FROM audit_logs l LEFT JOIN admin_users a ON a.id=l.actor_id WHERE entity_type='investment' AND entity_id=$1 ORDER BY l.id DESC`, [i.id]) });
 });
-r.get('/investments/:id/statement.pdf', can('returns.view'), async (req, res) => { const i = await investmentDetail(pool, uuid(req.params.id)); statementPdf(res, i, await nameOf(i.user_id)); });
+r.get('/investments/:id/statement.pdf', can('returns.view'), async (req, res) => { const i = await investmentDetail(pool, uuid(req.params.id)); statementPdf(res, i, await nameOf(i.user_id), await notice()); });
 r.post('/investments/:id/decide', can('investments.approve'), async (req, res) => {
   const d = parse(z.object({ approve: z.boolean(), reason: z.string().trim().max(300).default('') }), req.body), id = uuid(req.params.id);
   if (!d.approve && d.reason.length < 5) throw bad('Give the customer a reason.');
@@ -521,8 +525,8 @@ r.get('/reports/:id', can('reports.view'), async (req, res) => {
   if (!req.perms!.has('reports.export')) throw denied();
   await audit(pool, actor(req), 'report.exported', ['report', id], { from, to, format: f });
   const file = `${id}-${rep.dated ? from + '-to-' + to : now}`;
-  if (f === 'pdf') return reportPdf(res, file + '.pdf', rep.title, (rep.dated ? `${from} to ${to}. ` : `As of ${now}. `) + rep.note, rep.cols, rep.rows, rep.total ? [[`Total ${rep.total.label.toLowerCase()}`, fmt(rep.total.value)]] : []);
-  const lines = [[`${rep.title} (${DEMO_LABEL})`], rep.cols.map(c => c[1]), ...rep.rows.map(x => rep.cols.map(c => c[2] === 'money' ? (x[c[0]] == null ? '' : (Number(x[c[0]]) / 100).toFixed(2)) : cell(x[c[0]], c[2])))];
+  if (f === 'pdf') return reportPdf(res, file + '.pdf', rep.title, (rep.dated ? `${from} to ${to}. ` : `As of ${now}. `) + rep.note, rep.cols, rep.rows, rep.total ? [[`Total ${rep.total.label.toLowerCase()}`, fmt(rep.total.value)]] : [], await notice());
+  const line = await notice(), lines = [[line ? `${rep.title} (${line})` : rep.title], rep.cols.map(c => c[1]), ...rep.rows.map(x => rep.cols.map(c => c[2] === 'money' ? (x[c[0]] == null ? '' : (Number(x[c[0]]) / 100).toFixed(2)) : cell(x[c[0]], c[2])))];
   res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="${file}.csv"`);
   res.send('\ufeff' + lines.map(l => l.map(csvCell).join(',')).join('\r\n'));
 });
@@ -531,7 +535,7 @@ r.get('/reports/:id', can('reports.view'), async (req, res) => {
 r.get('/settings', can('settings.view'), async (_q, res) => res.json({ settings: await allSettings(), templates: await templates(pool) }));
 r.put('/settings/:key', can('settings.manage'), async (req, res) => {
   const key = String(req.params.key) as Key;
-  if (!Object.hasOwn(settingsSchema, key) || key === 'demoClock') throw missing('Unknown setting.');
+  if (!Object.hasOwn(settingsSchema, key) || key === 'demoClock' || key === 'mode') throw missing('Unknown setting.');
   const v = parse(settingsSchema[key], req.body), before = await getSetting(key);
   await tx(async c => { await putSetting(c, key, v, req.admin.id); await audit(c, actor(req), 'settings.changed', ['setting', key], { before, after: v }); });
   res.json({ ok: true });
@@ -542,7 +546,19 @@ r.put('/templates/:kind', can('settings.manage'), async (req, res) => {
   await pool.query('INSERT INTO notification_templates(kind,title,body,email,sms) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (kind) DO UPDATE SET title=$2,body=$3,email=$4,sms=$5', [kind, d.title, d.body, d.email, d.sms]);
   await audit(pool, actor(req), 'template.changed', ['template', kind], d); res.json({ ok: true });
 });
+r.get('/mode', can('settings.view'), async (_q, res) => { const { test, regulator, licence } = await getSetting('mode'); res.json({ test, regulator, licence, checks: await readiness() }); });
+r.post('/mode', can('mode.change'), async (req, res) => {
+  const d = parse(modeChange, req.body);
+  await tx(async c => {
+    await lock(c, 'setting', 'mode');
+    const missing = d.test ? [] : (await readiness(c)).filter(x => !x.ok);
+    if (missing.length) throw conflict('Not ready to go live: ' + missing.map(x => x.label.toLowerCase()).join('; ') + ' still to do.', 'not_ready');
+    await putSetting(c, 'mode', d, req.admin.id); await audit(c, actor(req), d.test ? 'mode.test_on' : 'mode.went_live', ['setting', 'mode'], d);
+  });
+  res.json({ test: await testMode() });
+});
 r.post('/demo-clock', can('settings.manage'), async (req, res) => {
+  await requireTest();
   const d = parse(z.object({ days: z.number().int().min(1).max(400) }), req.body);
   await tx(async c => { await lock(c, 'setting', 'clock'); const s = await getSetting('demoClock', c); await putSetting(c, 'demoClock', { offsetDays: s.offsetDays + d.days }, req.admin.id); await audit(c, actor(req), 'demo_clock.advanced', undefined, d); });
   res.json(await runReturns(actor(req)));

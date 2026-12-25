@@ -5,6 +5,6 @@ import { pool } from './db.ts';
 import { startJobs } from './jobs.ts';
 import { baseline } from './baseline.ts';
 await migrate(); await baseline();
-const server = createApp().listen(config.port, () => console.log(`Crestfield demo on ${config.origin} (port ${config.port})`));
+const server = createApp().listen(config.port, () => console.log(`Crestfield on ${config.origin} (port ${config.port})`));
 const stopJobs = startJobs();
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { stopJobs(); server.close(() => pool.end().then(() => process.exit(0))); });

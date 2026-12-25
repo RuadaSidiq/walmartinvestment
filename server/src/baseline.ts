@@ -1,4 +1,4 @@
-// What every install needs before anyone signs in: roles, chart of accounts and the demo treasury.
+// What every install needs before anyone signs in: roles, chart of accounts and the treasury.
 import { one, tx, lock } from './db.ts';
 import { ACC, CHART, insertTx, post } from './ledger.ts';
 import { PERMISSIONS, ROLES } from './roles.ts';
@@ -14,8 +14,8 @@ export async function baseline() {
     }
     for (const a of CHART) await c.query('INSERT INTO ledger_accounts(code,name,type,normal_side) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', a);
     if (!await one(c, `SELECT 1 FROM transactions WHERE type='opening'`)) {
-      const t = await insertTx(c, { type: 'opening', kind: 'OPN', status: 'completed', amount: TREASURY, description: 'Simulated opening treasury' });
-      await post(c, t.id, 'Simulated opening treasury', [[ACC.cash, 'D', TREASURY], [ACC.treasury, 'C', TREASURY]]);
+      const t = await insertTx(c, { type: 'opening', kind: 'OPN', status: 'completed', amount: TREASURY, description: 'Opening treasury (test money)' });
+      await post(c, t.id, 'Opening treasury (test money)', [[ACC.cash, 'D', TREASURY], [ACC.treasury, 'C', TREASURY]]);
     }
   });
 }

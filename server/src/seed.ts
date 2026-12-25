@@ -28,7 +28,7 @@ for (const [role, name] of [['super_admin', 'Super Admin'], ['finance', 'Finance
 const cat: Record<string, string> = {};
 for (const [n, d] of [['Savings plans', 'Fixed terms with a set schedule'], ['Agriculture', 'Crop and equipment projects'], ['Property', 'Rental and building projects'], ['Energy', 'Solar and storage projects'], ['Small business', 'Working capital for local firms']])
   cat[n] = (await one(pool, 'INSERT INTO investment_categories(name,description) VALUES ($1,$2) RETURNING id', [n, d])).id;
-const terms = 'This is a demonstration product and no real money is invested.\n\n1. Projected returns are illustrations and are not guaranteed. You could receive less than projected.\n2. Payouts are made only from returns that have been funded for this product.\n3. The terms you accept are fixed for your investment, even if the product changes later.\n4. Early withdrawal is only possible where stated, may carry a fee and gives up returns that have not been paid.';
+const terms = '1. Projected returns are illustrations and are not guaranteed. You could receive less than projected.\n2. Payouts are made only from returns that have been funded for this product.\n3. The terms you accept are fixed for your investment, even if the product changes later.\n4. Early withdrawal is only possible where stated, may carry a fee and gives up returns that have not been paid.';
 const base = { imageId: null, startDate: null, maturityDate: null, fixedReturn: 0, durationUnit: 'months' as const, earlyExitAllowed: true, earlyExitMinDays: 30, earlyExitFeeBps: 200, terms, requiresApproval: false, autoPayout: false };
 const defs: any[] = [
   { ...base, categoryId: cat['Savings plans'], name: 'Steady 12', description: 'A twelve-month fixed term with simple annual interest, paid with your principal at maturity.', productType: 'fixed_term', minAmount: 10_000, maxAmount: 3_000_000, capacity: 5_000_000, method: 'simple', rateBps: 1200, durationValue: 12, frequency: 'maturity', risk: 'low' },
@@ -89,7 +89,7 @@ for (const [name, amt] of [['Steady 12', 25_000_000], ['Monthly Income Plan', 25
   const t = await insertTx(c, { type: 'pool_funding', kind: 'FND', status: 'completed', amount: amt, admin: admins.finance, description: 'Returns funding', metadata: { productId: products[name], note: 'Demo opening performance record' } });
   await post(c, t.id, 'Returns funded', [[ACC.treasury, 'D', amt], [poolCode(products[name]), 'C', amt]]); return t; });
 for (const [, run] of queue.sort((a, b) => b[0] - a[0])) await run();
-await pool.query(`UPDATE ledger_journals SET created_at=now()-interval '30 days' WHERE description='Simulated opening treasury'`);
+await pool.query(`UPDATE ledger_journals SET created_at=now()-interval '30 days' WHERE description='Opening treasury (test money)'`);
 await pool.query(`UPDATE transactions SET created_at=now()-interval '30 days', completed_at=now()-interval '30 days' WHERE type='opening'`);
 await pool.query('UPDATE kyc_records k SET created_at=u.created_at FROM users u WHERE u.id=k.user_id');
 await pool.query('ALTER TABLE ledger_journals ENABLE TRIGGER journals_ro');

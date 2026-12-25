@@ -1,21 +1,21 @@
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, X, XCircle, CircleSlash } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, X, XCircle, CircleSlash } from 'lucide-react';
 import type { ApiError, Load } from './api.ts';
 import { api } from './api.ts';
 import { cents, nice, setSymbol } from './format.ts';
 
-export type Config = { brand: string; demoLabel: string; currency: { symbol: string }; branding: { primary: string; accent: string; logoId: string | null; tagline: string }; support: any; kyc: any; emailLive: boolean; maintenance: string | null };
+export type Config = { brand: string; notice: string; currency: { symbol: string }; branding: { primary: string; accent: string; logoId: string | null; tagline: string }; support: any; emailLive: boolean; maintenance: string | null };
 const Ctx = createContext<Config>(null!); export const useConfig = () => useContext(Ctx);
 const ToastCtx = createContext<(m: string) => void>(() => {}); export const useToast = () => useContext(ToastCtx);
 const readable = (hex: string) => { const [r, g, b] = [1, 3, 5].map(i => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b > .3 ? '#14241b' : '#ffffff'; };
 export function Root({ children }: { children: ReactNode }) {
   const [c, set] = useState<Config>(), [err, setErr] = useState(''), [toast, setToast] = useState(''), t = useRef(0);
-  const load = () => { setErr(''); api<Config>('/config').then(c => { setSymbol(c.currency.symbol); const s = document.documentElement.style; s.setProperty('--primary', c.branding.primary); s.setProperty('--on-primary', readable(c.branding.primary)); s.setProperty('--accent', c.branding.accent); s.setProperty('--on-accent', readable(c.branding.accent)); set(c); }).catch(e => setErr(e.message)); };
+  const load = () => { setErr(''); api<Config>('/config').then(c => { setSymbol(c.currency.symbol); const s = document.documentElement.style; s.setProperty('--primary', c.branding.primary); if (!c.notice) s.setProperty('--bar', 'env(safe-area-inset-top)'); s.setProperty('--on-primary', readable(c.branding.primary)); s.setProperty('--accent', c.branding.accent); s.setProperty('--on-accent', readable(c.branding.accent)); set(c); }).catch(e => setErr(e.message)); };
   useEffect(load, []);
   const show = (m: string) => { setToast(m); clearTimeout(t.current); t.current = window.setTimeout(() => setToast(''), 4000); };
   if (!c) return <div className="center-page">{err ? <Failed error={err} retry={load} /> : <Spinner />}</div>;
   return <Ctx.Provider value={c}><ToastCtx.Provider value={show}>
-    <div className="demo-bar" role="note">{c.demoLabel}</div>{children}
+    {c.notice && <div className="mode-bar" role="note">{c.notice}</div>}{children}
     <div className="toast-wrap" aria-live="polite">{toast && <div className="toast"><Check size={16} />{toast}</div>}</div>
   </ToastCtx.Provider></Ctx.Provider>;
 }
@@ -43,6 +43,11 @@ export function MoneyInput({ value, onChange, big, ...p }: { value: string; onCh
 }
 export const PinInput = ({ value, onChange, ...p }: { value: string; onChange: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'>) =>
   <input className="pin" type="password" inputMode="numeric" autoComplete="one-time-code" data-1p-ignore maxLength={4} placeholder="••••" {...p} value={value} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />;
+/** A password box with an eye to see what was typed. */
+export function Password(p: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [seen, setSeen] = useState(false), I = seen ? EyeOff : Eye;
+  return <div className="secret-in"><input autoCapitalize="none" autoCorrect="off" spellCheck={false} {...p} type={seen ? 'text' : 'password'} /><button type="button" className="icon-btn" aria-label={seen ? 'Hide password' : 'Show password'} aria-pressed={seen} onClick={() => setSeen(!seen)}><I size={20} /></button></div>;
+}
 export const Check2 = ({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) => <label className="check"><input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} /><span>{children}</span></label>;
 const TONE: Record<string, [string, any]> = {};
 for (const s of ['completed', 'sent', 'active', 'paid', 'approved', 'published', 'cleared', 'reconciled']) TONE[s] = ['good', CheckCircle2];

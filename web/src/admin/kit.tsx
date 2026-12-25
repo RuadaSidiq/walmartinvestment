@@ -8,14 +8,14 @@ export function Table({ cols, rows, to, empty = 'Nothing here' }: { cols: Column
   if (!rows.length) return <Empty title={empty} />;
   return <div className="table-wrap"><table><thead><tr>{cols.map((c, i) => <th key={i} className={c.n ? 'n' : ''}>{c.h}</th>)}</tr></thead><tbody>{rows.map((r, i) => { const t = to?.(r); return <tr key={r.id ?? i} className={t ? 'click' : ''} tabIndex={t ? 0 : undefined} onKeyDown={t ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) nav(t); } : undefined} onClick={t ? e => { if (!(e.target as HTMLElement).closest('a,button') && !getSelection()?.toString()) nav(t); } : undefined}>{cols.map((c, j) => <td key={j} className={c.n ? 'n' : ''}>{c.v(r)}</td>)}</tr>; })}</tbody></table></div>;
 }
-type Filter = { key: string; label: string; type?: 'search' | 'date'; options?: [string, string][] };
+type Filter = { key: string; label: string; type?: 'search' | 'date'; any?: string; options?: [string, string][] };
 /** Filterable, paged list backed by one endpoint. */
 export function List({ path, filters = [], cols, to, empty, bump = 0 }: { path: string; filters?: Filter[]; cols: Column[] | ((reload: () => void) => Column[]); to?: (r: any) => string | null; empty?: string; bump?: number }) {
   const [f, set] = useState<Record<string, string>>({}), [page, setPage] = useState(1), d = useDebounced(JSON.stringify(f), 250);
   useEffect(() => setPage(1), [d]);
   const q = useApi(`${path}${path.includes('?') ? '&' : '?'}${new URLSearchParams({ ...JSON.parse(d), page: String(page) })}`);
   useEffect(() => { if (bump) q.reload(); }, [bump]);
-  return <>{filters.length > 0 && <div className="a-filters">{filters.map(x => <Field key={x.key} label={x.label}>{x.options ? <select value={f[x.key] ?? ''} onChange={e => set({ ...f, [x.key]: e.target.value })}><option value="">All</option>{x.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select> : <input type={x.type ?? 'search'} value={f[x.key] ?? ''} onChange={e => set({ ...f, [x.key]: e.target.value })} />}</Field>)}</div>}
+  return <>{filters.length > 0 && <div className="a-filters">{filters.map(x => <Field key={x.key} label={x.label}>{x.options ? <select value={f[x.key] ?? ''} onChange={e => set({ ...f, [x.key]: e.target.value })}><option value="">{x.any ?? 'All'}</option>{x.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select> : <input type={x.type ?? 'search'} value={f[x.key] ?? ''} onChange={e => set({ ...f, [x.key]: e.target.value })} />}</Field>)}</div>}
     <Loaded q={q}>{r => <><Table cols={typeof cols === 'function' ? cols(q.reload) : cols} rows={r.rows} to={to} empty={empty} />{r.total > 0 && <p className="mute sm">{r.total} {r.total === 1 ? 'record' : 'records'}</p>}<Pager page={r.page} pages={r.pages} go={setPage} /></>}</Loaded></>;
 }
 /** Confirmation with an optional or required reason. */

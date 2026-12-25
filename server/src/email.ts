@@ -1,19 +1,19 @@
 import { many, pool } from './db.ts';
 import { config } from './config.ts';
-import { BRAND, DEMO_LABEL } from './brand.ts';
+import { BRAND, NOTICE } from './brand.ts';
 export const emailLive = !!config.resendKey;
 /** Reserved domains (all sample accounts use one) can never receive mail, so they are always held. */
 export const deliverable = (to: string) => emailLive && !/(\.(example|test|invalid|localhost)|@example\.(com|net|org))$/i.test(to);
 type Message = { id: string; recipient: string; subject: string; body: string; send_key: string; attempts: number; secret: boolean; created_at: Date };
 type Outcome = { ok: boolean; retry?: boolean; error?: string };
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const LINE = `\n\n${NOTICE}.`;
 export const html = (m: Pick<Message, 'subject' | 'body'>) => `<!doctype html><html><body style="margin:0;background:#F5F7F5;color:#202B25;font:16px/1.55 Arial,sans-serif">
-<div style="background:#0B241A;color:#C8F169;padding:8px 24px;font-size:13px;font-weight:bold">${DEMO_LABEL}</div>
-<div style="max-width:520px;padding:28px 24px"><p style="margin:0 0 22px;font-weight:bold;color:#123B2A">${BRAND}</p>
-<h1 style="font-size:22px;line-height:1.3;margin:0 0 12px;border-top:1px solid #123B2A;padding-top:18px">${esc(m.subject.replace(`[${BRAND}] `, ''))}</h1>
-<p style="margin:0 0 22px;white-space:pre-line">${esc(m.body.replace(`\n\n${DEMO_LABEL}.`, ''))}</p>
-<p style="margin:0 0 26px"><a href="${esc(config.origin)}" style="color:#123B2A;font-weight:bold">Open ${BRAND}</a></p>
-<p style="margin:0;border-top:1px solid #D5DDD7;padding-top:14px;font-size:13px;color:#5B6B62">This is a demonstration. Every balance, payment and return is simulated. If you did not open this account, ignore this message.</p></div></body></html>`;
+<div style="max-width:480px;margin:0 auto;padding:32px 20px"><p style="margin:0 0 20px;font-size:18px;font-weight:bold;color:#123B2A">${BRAND}</p>
+<div style="background:#fff;border-radius:14px;padding:26px 24px"><h1 style="font-size:22px;line-height:1.3;margin:0 0 10px">${esc(m.subject.replace(`[${BRAND}] `, ''))}</h1>
+<p style="margin:0 0 22px;white-space:pre-line">${esc(m.body.replace(LINE, ''))}</p>
+<a href="${esc(config.origin)}" style="display:inline-block;background:#123B2A;color:#fff;font-weight:bold;text-decoration:none;padding:12px 22px;border-radius:10px">Open ${BRAND}</a></div>
+<p style="margin:18px 0 0;font-size:13px;color:#5B6B62">${m.body.endsWith(LINE) ? NOTICE + '. ' : ''}If you did not open this account, ignore this message.</p></div></body></html>`;
 export async function sendWithResend(m: Message): Promise<Outcome> {
   const res = await fetch('https://api.resend.com/emails', { method: 'POST', signal: AbortSignal.timeout(10_000),
     headers: { authorization: `Bearer ${config.resendKey}`, 'content-type': 'application/json', 'idempotency-key': m.send_key },

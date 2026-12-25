@@ -32,6 +32,8 @@ One Node process serves the API and both web apps. PostgreSQL holds everything.
 - Contact details are masked for roles without access.
 - Every administrative action goes to an audit log the database will not let anyone alter.
 - Limits come from the customer's level (`settings.levels`), then anything set on the account (`limits.ts`). The most an account can hold is checked after the credit, inside the same database transaction, so it cannot be raced. Payouts and refunds are never blocked by it.
+- Nobody can make a transaction until an administrator approves them (`requireProfile`). The app mentions this only when they try.
+- Test mode (`mode.ts`) is the one switch behind every "no real money" line. It is a setting, changed by a Super Administrator, and the server refuses to turn it off until `readiness()` passes.
 - Only a Super Administrator can add or change Super and Sub Super Administrators.
 - `push.ts` accepts only the known browser push services as delivery addresses. Its keys are created on first use and kept encrypted in the database.
 

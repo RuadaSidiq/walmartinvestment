@@ -14,7 +14,8 @@ import { AppError, missing } from './errors.ts';
 import { emailLive } from './email.ts';
 import { getSetting } from './settings.ts';
 import { one, pool } from './db.ts';
-import { BRAND, CURRENCY, DEMO_LABEL } from './brand.ts';
+import { notice } from './mode.ts';
+import { BRAND, CURRENCY } from './brand.ts';
 import { isProd } from './config.ts';
 
 export function createApp() {
@@ -35,7 +36,7 @@ export function createApp() {
   api.use(express.json({ limit: '100kb' }));
   api.get('/config', async (_q, res) => {
     const m = await getSetting('maintenance');
-    res.json({ brand: BRAND, demoLabel: DEMO_LABEL, currency: CURRENCY, branding: await getSetting('branding'), support: await getSetting('support'), kyc: await getSetting('kyc'), maintenance: m.enabled ? m.message : null, emailLive });
+    res.json({ brand: BRAND, notice: await notice(), currency: CURRENCY, branding: await getSetting('branding'), support: await getSetting('support'), maintenance: m.enabled ? m.message : null, emailLive });
   });
   api.get('/media/:id', async (req, res) => {
     const m = await one(pool, 'SELECT mime, data FROM media WHERE id=$1', [uuid(req.params.id)]); if (!m) throw missing();

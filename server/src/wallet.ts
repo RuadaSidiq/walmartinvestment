@@ -13,6 +13,7 @@ import { notify } from './notify.ts';
 import { fmt } from './money.ts';
 import { sha256 } from './crypto.ts';
 import { receiptPdf } from './pdf.ts';
+import { notice, requireTest } from './mode.ts';
 
 type FeeKey = keyof SettingsMap['fees'];
 export async function feeFor(kind: FeeKey, amt: number, c: Db = pool) {
@@ -101,7 +102,7 @@ async function mine(req: Request) {
   return t;
 }
 r.get('/transactions/:id', async (req, res) => res.json(txView(await mine(req), req.user.id)));
-r.get('/transactions/:id/receipt.pdf', async (req, res) => receiptPdf(res, txView(await mine(req), req.user.id), req.user));
+r.get('/transactions/:id/receipt.pdf', async (req, res) => receiptPdf(res, txView(await mine(req), req.user.id), req.user, await notice()));
 r.get('/payment-options', async (_req, res) => res.json({ institutions: INSTITUTIONS, methods: await getSetting('methods'), fees: await getSetting('fees') }));
 
 r.post('/transfers/resolve', async (req, res) => {
@@ -145,7 +146,6 @@ r.post('/withdrawals', requireProfile, async (req, res) => {
   const d = parse(z.object({ method: z.enum(['momo', 'bank']), account: text(3, 40, 'Account'), institution: z.string().max(80), amount, pin: z.string(), confirmDuplicate: z.boolean().default(false) }), req.body);
   const key = idemKey(req), hash = sha256(JSON.stringify(['withdrawal', d.method, d.account, d.institution, d.amount]));
   await requireMethod('withdrawal'); requireAbility(req.user, 'withdraw');
-  if ((await getSetting('kyc')).requiredForWithdrawal && req.user.kyc_status !== 'approved') throw new AppError(403, 'kyc_required', 'Complete identity verification before you withdraw.');
   await requirePin(req.user.id, d.pin);
   const to = await resolve(req.user, d);
   const t = await tx(async c => {
@@ -161,7 +161,7 @@ r.post('/withdrawals', requireProfile, async (req, res) => {
   res.status(201).json(txView(t, req.user.id));
 });
 r.post('/deposits', requireProfile, async (req, res) => {
-  const d = parse(z.object({ method: z.enum(['momo', 'bank']), amount: amount.max(10_000_000, 'Sandbox deposits are capped at $100,000') }), req.body);
+  const d = parse(z.object({ method: z.enum(['momo', 'bank']), amount: amount.max(10_000_000, 'Deposits are capped at $100,000') }), req.body);
   await requireMethod('deposit'); requireAbility(req.user, 'deposit');
   const key = idemKey(req), hash = sha256(JSON.stringify(['deposit', d.method, d.amount]));
   const t = await tx(async c => {
@@ -177,6 +177,7 @@ r.post('/deposits', requireProfile, async (req, res) => {
 });
 // Stands in for the provider's own checkout page.
 r.post('/deposits/:id/sandbox', async (req, res) => {
+  await requireTest();
   const { outcome } = parse(z.object({ outcome: z.enum(['success', 'failed']) }), req.body);
   const t = await one(pool, `SELECT * FROM transactions WHERE id=$1 AND user_id=$2 AND type='deposit' AND provider='sandbox'`, [uuid(req.params.id), req.user.id]);
   if (!t) throw missing('Deposit not found.');

@@ -7,6 +7,8 @@ import { ACC, post, walletCode, balanceOf } from './ledger.ts';
 import { notify } from './notify.ts';
 import { audit, SYSTEM } from './audit.ts';
 import { fmt } from './money.ts';
+/** What is really connected. Set one to true only in the change that adds its adapter: test mode cannot be turned off before. */
+export const LIVE: { payments: boolean; identity: boolean } = { payments: false, identity: false };
 export interface PaymentProvider {
   name: string;
   lookup(method: 'momo' | 'bank', account: string, institution: string): Promise<{ name: string }>;

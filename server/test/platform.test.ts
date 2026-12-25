@@ -28,16 +28,16 @@ class Client {
 const ok = (r: any, s = r.status < 300 ? r.status : 200) => { assert.equal(r.status, s, JSON.stringify(r.data)); return r.data; };
 const err = (r: any, status: number, code?: string) => { assert.equal(r.status, status, JSON.stringify(r.data)); if (code) assert.equal(r.data.error.code, code); };
 let n = 0; const who = (n: number) => 'User' + String.fromCharCode(65 + Math.floor(n / 26), 97 + n % 26);
-const PROFILE = { country: 'Testland', address: '1 Test Street', dateOfBirth: '1990-01-01', documentType: 'Passport', idFront: true, idBack: true, ssn: '000-12-3456' };
+const PROFILE = { country: 'Testland', address: '1 Test Street', dateOfBirth: '1990-01-01' };
 async function customer(verified = true) {
   const c = new Client() as Client & { id: string; acc: string; email: string }; c.email = `user${++n}@test.example`;
-  ok(await c.post('/register', { fullName: `${who(n)} Tester`, email: c.email, password: PW, confirmPassword: PW }));
+  ok(await c.post('/register', { fullName: `${who(n)} Tester`, email: c.email, phone: '+00000000' + (100 + n), password: PW, confirmPassword: PW }));
   const u = ok(await c.get('/me')).user; c.id = u.id; c.acc = u.accountNumber;
   ok(await c.post('/security/pin', { pin: PIN, password: PW }));
   if (verified) { ok(await c.call('PATCH', '/me', { fullName: `${who(n)} Tester`, phone: '+00000000' + (100 + n) }));
     for (const w of ['email', 'phone']) { const { demoCode } = ok(await c.post(`/verify/${w}/send`)); ok(await c.post(`/verify/${w}/confirm`, { code: demoCode })); }
     ok(await c.post('/kyc', PROFILE));
-    const k = (await one(pool, 'SELECT id FROM kyc_records WHERE user_id=$1', [c.id])).id; ok(await A.compliance.post(`/kyc/${k}/decide`, { approve: true })); }
+    ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); }
   return c;
 }
 const A: Record<string, Client> = {};
@@ -69,15 +69,18 @@ test('new accounts start at zero; admin sees them and sends funds from the $50bn
   assert.equal(ok(await A.finance.get('/treasury')).balance, before - 25_000);
 });
 test('sign-up checks, and the profile is required before a first transaction', async () => {
-  const x = new Client(), reg = (o: object) => x.post('/register', { fullName: 'Esi Walker', email: 'new@test.example', password: PW, confirmPassword: PW, ...o });
-  for (const [o, f] of [[{ fullName: 'Esi' }, 'fullName'], [{ fullName: 'Esi evil.com' }, 'fullName'], [{ confirmPassword: 'other-pass-1' }, 'confirmPassword'], [{ email: 'no' }, 'email']] as const) { const r = await reg(o); err(r, 400); assert.ok(r.data.error.fields[f], f); }
+  const x = new Client(), reg = (o: object) => x.post('/register', { fullName: 'Esi Walker', email: 'new@test.example', phone: '+000000009999', password: PW, confirmPassword: PW, ...o });
+  for (const [o, f] of [[{ fullName: 'Esi' }, 'fullName'], [{ fullName: 'Esi evil.com' }, 'fullName'], [{ confirmPassword: 'other-pass-1' }, 'confirmPassword'], [{ email: 'no' }, 'email'], [{ phone: '12' }, 'phone'], [{ phone: undefined }, 'phone']] as const) { const r = await reg(o); err(r, 400); assert.ok(r.data.error.fields[f], f); }
   const c = await customer(false), to = await customer(false); await fund(c, 50_000);
   const send = () => c.post('/transfers', { method: 'internal', account: to.acc, amount: 1000, pin: PIN });
   err(await send(), 403, 'profile_incomplete'); err(await c.post('/deposits', { method: 'momo', amount: 1000 }), 403, 'profile_incomplete'); err(await c.post('/withdrawals', { method: 'bank', account: '12345678', institution: 'Sandbox National Bank', amount: 100, pin: PIN }), 403, 'profile_incomplete');
-  for (const [o, f] of [[{ ssn: '123-45-6789' }, 'ssn'], [{ idBack: false }, 'idBack'], [{ dateOfBirth: new Date().toISOString().slice(0, 10) }, 'dateOfBirth'], [{ dateOfBirth: '1990-02-31x' }, 'dateOfBirth'], [{ address: '' }, 'address'], [{ country: '' }, 'country']] as const) { const r = await c.post('/kyc', { ...PROFILE, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
-  ok(await c.post('/kyc', PROFILE)); err(await c.post('/kyc', PROFILE), 409); ok(await send());
-  const k = await one(pool, 'SELECT * FROM kyc_records WHERE user_id=$1', [c.id]); assert.equal(k.test_ssn_last4, '3456'); assert.ok(!JSON.stringify([k, await many(pool, 'SELECT details FROM audit_logs')]).includes('000-12'));
-  ok(await A.compliance.post(`/kyc/${k.id}/decide`, { approve: false, reason: 'Test rejection' })); err(await send(), 403, 'profile_incomplete');
+  for (const [o, f] of [[{ dateOfBirth: new Date().toISOString().slice(0, 10) }, 'dateOfBirth'], [{ dateOfBirth: '1990-02-31x' }, 'dateOfBirth'], [{ address: '' }, 'address'], [{ country: '' }, 'country']] as const) { const r = await c.post('/kyc', { ...PROFILE, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
+  ok(await c.post('/kyc', PROFILE)); err(await c.post('/kyc', PROFILE), 409); err(await send(), 403, 'awaiting_approval'); assert.ok(ok(await A.compliance.get('/kyc')).rows.some((r: any) => r.id === c.id && r.kyc_status === 'pending')); err(await A.support.post(`/kyc/${c.id}/decide`, { approve: true }), 403);
+  ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); err(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true }), 409); ok(await send());
+  // Someone who skipped the profile is still listed, and can be approved as they are.
+  const s = await customer(false); await fund(s, 5_000); assert.ok(ok(await A.compliance.get('/kyc')).rows.some((r: any) => r.id === s.id && r.kyc_status === 'none')); ok(await A.super_admin.post(`/kyc/${s.id}/decide`, { approve: true })); ok(await s.post('/transfers', { method: 'internal', account: to.acc, amount: 1000, pin: PIN }));
+  const k = await one(pool, 'SELECT * FROM kyc_records WHERE user_id=$1', [c.id]); assert.equal(k.document_number_enc, null); assert.equal(k.test_ssn_last4, null);
+  ok(await A.compliance.post(`/customers/${c.id}/actions`, { action: 'recheck_id', reason: 'Test rejection' })); err(await send(), 403, 'profile_incomplete');
 });
 test('large treasury sends need a second person', async () => {
   const c = await customer(false), body = { userId: c.id, direction: 'credit', amount: 100_000_000, reason: 'Large demo send' };
@@ -125,13 +128,14 @@ test('concurrent spending cannot overdraw, crossing transfers do not deadlock', 
   assert.ok(s.every(x => x.status === 201), JSON.stringify(s.map(x => x.data?.error)));
   assert.equal(await wallet(a) + await wallet(b), 20_000);
 });
-test('limits by level and custom override; PIN lockout', async () => {
-  const a = await customer(false), b = await customer(false); await fund(a, 1_000_000); ok(await a.post('/kyc', PROFILE));
+test('limits for everybody and custom override; PIN lockout', async () => {
+  const a = await customer(), b = await customer(false); await fund(a, 1_000_000); const old = ok(await A.super_admin.get('/settings')).settings.levels;
+  ok(await A.super_admin.call('PUT', '/settings/levels', old.map((l: any, i: number) => i === 2 ? { ...l, perTx: 50_000, daily: 100_000 } : l)));
   err(await a.post('/transfers', { method: 'internal', account: b.acc, amount: 50_001, pin: PIN }), 422, 'limit');
   ok(await a.post('/transfers', { method: 'internal', account: b.acc, amount: 50_000, pin: PIN })); ok(await a.post('/transfers', { method: 'internal', account: b.acc, amount: 49_000, pin: PIN }));
   err(await a.post('/transfers', { method: 'internal', account: b.acc, amount: 2000, pin: PIN }), 422, 'limit');
   ok(await A.compliance.post(`/customers/${a.id}/limits`, { perTx: null, daily: 500_000, reason: 'Raised for test' })); ok(await a.post('/transfers', { method: 'internal', account: b.acc, amount: 2000, pin: PIN }));
-  err(await a.post('/withdrawals', { method: 'bank', account: '12345678', institution: 'Sandbox National Bank', amount: 100, pin: PIN }), 403, 'kyc_required');
+  ok(await A.super_admin.call('PUT', '/settings/levels', old));
   await Promise.all(Array.from({ length: 8 }, () => a.post('/transfers', { method: 'internal', account: b.acc, amount: 5, pin: '9182' })));
   err(await a.post('/transfers', { method: 'internal', account: b.acc, amount: 5, pin: PIN }), 423, 'pin_locked');
 });
@@ -189,7 +193,7 @@ test('automatic monthly payouts, approvals, capacity and early exit', async () =
   const p = race.find(r => r.status === 201)!.data; assert.equal(p.status, 'pending_approval'); const w = await wallet(c);
   ok(await A.investment_manager.post(`/investments/${p.id}/decide`, { approve: false, reason: 'Not suitable' })); assert.equal(await wallet(c), w + 600_000);
   const p2 = ok(await invest(c, q, 700_000)); ok(await A.investment_manager.post(`/investments/${p2.id}/decide`, { approve: true })); assert.equal(ok(await c.get('/investments/' + p2.id)).status, 'active');
-  err(await invest(await customer(false), q, 1000), 403, 'profile_incomplete'); const nk = await customer(false); ok(await nk.post('/kyc', PROFILE)); err(await invest(nk, q, 1000), 403, 'kyc_required');
+  err(await invest(await customer(false), q, 1000), 403, 'profile_incomplete'); const nk = await customer(false); ok(await nk.post('/kyc', PROFILE)); err(await invest(nk, q, 1000), 403, 'awaiting_approval');
 });
 test('two-factor sign-in, reused code, password reset, lockout, suspension', async () => {
   const c = await customer(false), { secret } = ok(await c.post('/security/totp/setup')); const code = totpAt(secret, totpStep() - 1); ok(await c.post('/security/totp/enable', { code }));
@@ -203,7 +207,7 @@ test('two-factor sign-in, reused code, password reset, lockout, suspension', asy
 });
 test('every admin list and report responds, in every format', async () => {
   for (const p of ['/overview', '/customers?q=user', '/kyc', '/treasury', '/transactions?type=transfer&external=1', '/fraud', '/products', '/categories', '/investments?q=user', '/payouts?status=overdue', '/returns/summary', '/returns/calendar', '/settings', '/admins', '/audit?q=login', '/outbox', '/reports']) ok(await A.super_admin.get(p));
-  for (const { id } of ok(await A.super_admin.get('/reports')).rows) { ok(await A.auditor.get('/reports/' + id)); for (const f of ['csv', 'pdf']) { const r = await A.auditor.get(`/reports/${id}?format=${f}`); assert.equal(r.status, 200); if (f === 'csv') assert.match(r.data, /Demo: no real money/); } }
+  for (const { id } of ok(await A.super_admin.get('/reports')).rows) { ok(await A.auditor.get('/reports/' + id)); for (const f of ['csv', 'pdf']) { const r = await A.auditor.get(`/reports/${id}?format=${f}`); assert.equal(r.status, 200); if (f === 'csv') assert.match(r.data, /Test mode: no real money/); } }
   err(await A.super_admin.get('/reports/constructor'), 404); err(await A.support.get('/reports'), 403);
   const s = ok(await A.super_admin.get('/settings')).settings.support; ok(await A.super_admin.call('PUT', '/settings/support', { ...s, hours: 'Always' })); assert.equal(ok(await new Client().get('/config')).support.hours, 'Always');
   err(await A.super_admin.call('PUT', '/settings/branding', { primary: 'red' }), 400);
@@ -273,7 +277,7 @@ test('a sub super administrator runs the platform but cannot touch the top roles
 test('phone notifications go only to real push services and dead ones are dropped', async () => {
   const a = await customer(), sub = (endpoint: string, who = a) => who.post('/push/subscribe', { endpoint, keys: { p256dh: 'BPabc_123', auth: 'xyz_456' } }), good = 'https://fcm.googleapis.com/fcm/send/abc';
   assert.ok(ok(await a.get('/push/key')).key.length > 80); for (const bad of ['http://fcm.googleapis.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com.evil.test/x', 'https://evilpush.apple.com.test/', 'https://fcm.googleapis.com:8443/x']) err(await sub(bad), 400);
-  ok(await sub(good)); await fund(a, 5_000); const sent: any[] = []; await deliverPush(async (s, body) => { sent.push([s.endpoint, JSON.parse(body)]); }); assert.equal(sent.length, 1); assert.equal(sent[0][0], good); assert.match(sent[0][1].body, /Demo: no real money/); await deliverPush(async () => { throw new Error('sent twice'); });
+  ok(await sub(good)); await fund(a, 5_000); const sent: any[] = []; await deliverPush(async (s, body) => { sent.push([s.endpoint, JSON.parse(body)]); }); assert.equal(sent.length, 1); assert.equal(sent[0][0], good); assert.match(sent[0][1].body, /Test mode: no real money/); await deliverPush(async () => { throw new Error('sent twice'); });
   const b = await customer(); ok(await sub(good, b)); await fund(a, 5_000); await deliverPush(async () => { throw new Error('went to the previous owner of this phone'); });
   await fund(b, 5_000); await deliverPush(async () => { throw Object.assign(new Error('gone'), { statusCode: 410 }); }); assert.ok(!await one(pool, 'SELECT 1 FROM push_subscriptions WHERE endpoint=$1', [good]));
 });
@@ -282,4 +286,16 @@ test('only a super administrator can add to the treasury, once per request, on t
   assert.equal(ok(await A.super_admin.post('/treasury/topup', body, h)).balance, before + body.amount); ok(await A.super_admin.post('/treasury/topup', body, h)); assert.equal(await bal(), before + body.amount);
   for (const w of ['finance', 'auditor']) err(await A[w].post('/treasury/topup', body), 403); const S = new Client('/admin'); await pool.query(`INSERT INTO admin_users(email,name,role_id,password_hash) VALUES ('sub2@test.example','Sub','sub_super_admin',$1)`, [await hashSecret(PW)]); ok(await S.post('/login', { email: 'sub2@test.example', password: PW })); err(await S.post('/treasury/topup', body), 403);
   err(await A.super_admin.post('/treasury/topup', { ...body, reason: '' }), 400); assert.ok(ok(await A.super_admin.get('/audit?q=topped')).rows.length); assert.ok((await ledgerHealth()).ok);
+});
+test('test mode stays on until the platform is really ready, and only a super administrator can change it', async () => {
+  const live = { test: false, regulator: 'Test Regulator', licence: 'ABC-123' }, m = ok(await A.super_admin.get('/mode')); assert.equal(m.test, true); assert.ok(m.checks.some((c: any) => !c.ok));
+  err(await A.finance.post('/mode', live), 403); err(await A.super_admin.post('/mode', { test: false }), 400); err(await A.super_admin.post('/mode', live), 409, 'not_ready'); err(await A.super_admin.call('PUT', '/settings/mode', { test: false }), 404);
+  const x = new Client(); assert.equal(ok(await x.get('/config')).notice, 'Test mode: no real money'); ok(await A.super_admin.post('/mode', { test: true }));
+  // Once live, the notice goes everywhere at once and pretend money stops.
+  await pool.query(`UPDATE settings SET value='{"test":false}' WHERE key='mode'`);
+  try { assert.equal(ok(await x.get('/config')).notice, ''); err(await A.super_admin.post('/treasury/topup', { amount: 100, reason: 'Not allowed live' }), 409, 'live_mode'); assert.doesNotMatch((await A.auditor.get('/reports/treasury?format=csv')).data, /Test mode/); } finally { await pool.query(`UPDATE settings SET value='{"test":true}' WHERE key='mode'`); }
+});
+test('sample people never appear in search or suggestions', async () => {
+  const a = await customer(), b = await customer(); await pool.query('UPDATE users SET is_demo=true WHERE id=$1', [b.id]); const p = ok(await a.get('/people')); assert.deepEqual([p.recent, p.suggested], [[], []]);
+  assert.equal(ok(await a.get('/people/search?q=' + encodeURIComponent(b.email))).rows.length, 0); await pool.query('UPDATE users SET is_demo=false WHERE id=$1', [b.id]); assert.equal(ok(await a.get('/people/search?q=' + encodeURIComponent(b.email))).rows.length, 1);
 });
