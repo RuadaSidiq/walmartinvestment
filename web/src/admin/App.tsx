@@ -12,7 +12,7 @@ import { Investment, Investments } from './Investments.tsx';
 import { Returns } from './Returns.tsx';
 import { Reports } from './Reports.tsx';
 import { Account, Admins, Audit, Outbox, Settings } from './System.tsx';
-export type Admin = { id: string; name: string; email: string; role: string; totpEnabled: boolean; permissions: string[]; today: string; approvals: { treasuryThreshold: number; payoutThreshold: number } };
+export type Admin = { id: string; name: string; email: string; role: string; roleId: string; totpEnabled: boolean; permissions: string[]; today: string; approvals: { treasuryThreshold: number; payoutThreshold: number } };
 const Ctx = createContext<{ me: Admin; can: (p: string) => boolean; refresh: () => Promise<void> }>(null!); export const useAdmin = () => useContext(Ctx);
 const NAV: [string, [string, string, string][]][] = [
   ['', [['/', 'Overview', 'overview.view']]],

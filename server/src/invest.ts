@@ -7,6 +7,7 @@ import { ACC, insertTx, newRef, post, walletCode } from './ledger.ts';
 import { buildSchedule, daysBetween } from './calc.ts';
 import { businessDate, getSetting } from './settings.ts';
 import { replay } from './wallet.ts';
+import { requireAbility } from './limits.ts';
 import { audit } from './audit.ts';
 import { notify } from './notify.ts';
 import { fmt } from './money.ts';
@@ -78,6 +79,7 @@ r.post('/investments', requireProfile, async (req, res) => {
   const d = parse(z.object({ productId: z.string().uuid(), versionId: z.string().uuid(), amount, acceptTerms: z.literal(true, 'Accept the terms and risks to continue'), pin: z.string() }), req.body);
   const key = idemKey(req), hash = sha256(JSON.stringify(['investment', d.productId, d.versionId, d.amount]));
   if ((await getSetting('kyc')).requiredForInvesting && req.user.kyc_status !== 'approved') throw new AppError(403, 'kyc_required', 'Complete identity verification before you invest.');
+  requireAbility(req.user, 'invest');
   await requirePin(req.user.id, d.pin);
   const id = await tx(async c => {
     const again = await replay(c, req.user.id, key, hash); if (again) return again.metadata.investmentId;

@@ -34,6 +34,13 @@ The ID is drawn by the app, with no upload. The SSN must start with 000, which i
 ## Phase 9: Free hosting
 Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged as a Netlify Server; background jobs moved to `jobs.ts` so both entry points share them, and `prepare.ts` updates the database during a build. Tested with Netlify's build and local runtime, and by running the packaged server on its own. The database is Netlify's own, which needs no other account.
 
+## Phase 10: People, phones and staff control
+- **Sending** starts with people: recent faces, suggestions while typing a name, then amount, PIN and the new balance. Both sides get an in-app notification, and an email if their address is verified. Search shows only a name, picture and the last four account characters, is rate limited, and customers can hide from it.
+- **Pictures** are cropped and re-encoded on the phone, and the server strips metadata again. Sample people have drawn portraits (`web/public/people`), not photos of anyone.
+- **Phone app:** installable, with its own number pad, bottom-sheet dialogs and phone notifications through the browser's push service. The service worker stores only the app's own files, never anything from `/api` or the admin area.
+- **Staff control:** six limits per level or per account (one payment, sent per day, sends per day, one withdrawal, withdrawn per day, most the account can hold), five feature switches, and audited account actions. Balances still move only through the ledger.
+- **Sub Super Administrator:** full powers, except over the two top roles.
+
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The demo label cannot be turned off either.
 - **Currency:** US dollars, one currency, also set in `brand.ts`.
@@ -43,4 +50,5 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - SMS is never sent. Email is sent only when a Resend key is set; otherwise codes appear on screen and reset codes in the admin message outbox.
 - Payments, the exchange with providers and identity documents are simulated.
 - One currency, one language, one server instance.
-- Passkeys were tested with a virtual authenticator, not physical phones.
+- Passkeys were tested with a virtual authenticator, not physical phones. Phone notifications were tested up to the push service, not on a physical phone.
+- On iPhone and iPad, notifications work only after the app is added to the Home Screen.

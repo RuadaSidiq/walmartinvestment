@@ -3,7 +3,7 @@
 import { one, pool, tx, type Tx } from './db.ts';
 import { AppError, bad } from './errors.ts';
 import { sign, verifySignature, refCode } from './crypto.ts';
-import { ACC, post, walletCode } from './ledger.ts';
+import { ACC, post, walletCode, balanceOf } from './ledger.ts';
 import { notify } from './notify.ts';
 import { audit, SYSTEM } from './audit.ts';
 import { fmt } from './money.ts';
@@ -48,7 +48,7 @@ async function settle(c: Tx, t: any, status: 'success' | 'failed', reason = 'Dec
   if (!incoming && ok) await post(c, t.id, 'External payment settled', [[ACC.clearing, 'D', total], [ACC.cash, 'C', t.amount], [ACC.fees, 'C', t.fee]]);
   if (!incoming && !ok) await post(c, t.id, 'External payment failed, refunded', [[ACC.clearing, 'D', total], [w, 'C', total]]);
   await c.query('UPDATE transactions SET status=$2, failure_reason=$3, completed_at=now() WHERE id=$1', [t.id, ok ? 'completed' : 'failed', ok ? null : reason]);
-  const vars = { amount: fmt(t.amount), ref: t.reference, to: t.metadata.accountName ?? 'your account' };
+  const vars = { balance: fmt(await balanceOf(c, w)), amount: fmt(t.amount), ref: t.reference, to: t.metadata.accountName ?? 'your account' };
   await notify(c, t.user_id, incoming ? (ok ? 'deposit' : 'deposit_failed') : !ok ? 'transfer_failed' : t.type === 'withdrawal' ? 'withdrawal' : 'transfer_sent', vars, '/activity/' + t.id);
   await audit(c, SYSTEM, `payment.${ok ? 'settled' : 'failed'}`, ['transaction', t.id], { reference: t.reference, reason: ok ? undefined : reason });
 }

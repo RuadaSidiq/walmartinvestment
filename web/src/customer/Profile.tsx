@@ -4,17 +4,21 @@ import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/brow
 import { Check, Fingerprint, LogOut, Trash2 } from 'lucide-react';
 import { api, useAction, useApi } from '../shared/api.ts';
 import { TotpModal } from '../shared/TotpModal.tsx';
-import { Button, Empty, ErrorNote, Field, Form, Loaded, Modal, Notice, PinInput, Rows, Status, useConfig, useToast } from '../shared/ui.tsx';
+import { Button, Empty, ErrorNote, Field, Form, Loaded, Modal, Notice, Rows, Status, useConfig, useToast } from '../shared/ui.tsx';
 import { day, money, nice, time } from '../shared/format.ts';
-import { useMe } from './App.tsx';
+import { useMe, useNews } from './App.tsx';
+import { Findable, InstallCard, PhotoEdit, PinModal, PushSetting } from './Extras.tsx';
 import { needsProfile } from './Finish.tsx';
+const OFF: Record<string, string> = { send: 'sending money', receive: 'receiving money', withdraw: 'withdrawals', deposit: 'adding money', invest: 'investing' };
 export function Profile() {
   const { me, signOut } = useMe(), cfg = useConfig(), { hash } = useLocation();
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
-  return <div className="stack narrow profile"><div className="between"><div><h1>{me.user.firstName} {me.user.lastName}</h1><p className="mute">Account {me.user.accountNumber}</p></div><Button kind="ghost" onClick={signOut}><LogOut size={17} />Sign out</Button></div>
+  return <div className="stack narrow profile"><div className="between"><PhotoEdit /><Button kind="ghost" onClick={signOut}><LogOut size={17} />Sign out</Button></div>
     <section className="card"><header><h2>Verification level</h2><Status s="active" label={me.levels[me.user.level].name} /></header><div className="levels">{me.levels.map((l: any, i: number) => <div key={l.name} className={i === me.user.level ? 'on' : ''}><b>{l.name}</b><small>{money(l.perTx).replace('.00', '')} per payment</small><small>{money(l.daily).replace('.00', '')} a day</small></div>)}</div>
-      {(me.limits.perTx !== me.levels[me.user.level].perTx || me.limits.daily !== me.levels[me.user.level].daily) && <p className="sm">Your account has custom limits: {money(me.limits.perTx)} per payment, {money(me.limits.daily)} a day.</p>}</section>
-    <Contact /><Details /><Identity /><Security />
+</section>
+    <section className="card" id="limits"><h2>Your limits</h2><Rows items={[['One payment', money(me.limits.perTx)], ['Sent in 24 hours', money(me.limits.daily)], ['Times you can send in 24 hours', String(me.limits.sendsPerDay)], ['One withdrawal', money(me.limits.withdrawTx)], ['Withdrawn in 24 hours', money(me.limits.withdrawDaily)], ['Most your account can hold', me.limits.maxBalance ? money(me.limits.maxBalance) : 'No maximum']]} />
+      {me.user.restrictions.length > 0 && <Notice tone="warn">Turned off by our team: {me.user.restrictions.map((x: string) => OFF[x]).join(', ')}. Contact support to ask why.</Notice>}</section>
+    <Contact /><PushSetting /><Findable /><InstallCard always /><Details /><Identity /><Security />
     <section className="card"><h2>Support</h2><Rows items={[['Email', cfg.support.email], ['Phone', cfg.support.phone], ['Hours', cfg.support.hours], ['Address', cfg.support.address]]} /></section></div>;
 }
 function Contact() {
@@ -43,12 +47,12 @@ function Security() {
     <Rows items={[['Transaction PIN', <Button small kind="ghost" onClick={() => open('pin')}>{u.hasPin ? 'Change PIN' : 'Create PIN'}</Button>], ['Password', <Button small kind="ghost" onClick={() => open('password')}>Change password</Button>], ['Two-factor sign-in', <Button small kind="ghost" busy={a.busy} onClick={startTotp}>{u.totpEnabled ? 'Turn off' : 'Turn on'}</Button>], ...(browserSupportsWebAuthn() ? [['Fingerprint or face', <Button small kind="ghost" busy={a.busy} onClick={addKey}><Fingerprint size={16} />Add this device</Button>] as [string, any]] : [])]} />{!m && <ErrorNote e={a.error} />}
     <Loaded q={q}>{d => <>{d.passkeys.map((k: any) => <div className="between" key={k.id}><span>{k.name}<small className="mute"> added {time(k.created_at)}</small></span><button className="icon-btn" aria-label={'Remove ' + k.name} onClick={async () => { await api('/security/passkeys/' + encodeURIComponent(k.id), { method: 'DELETE' }); q.reload(); toast('Device removed'); }}><Trash2 size={17} /></button></div>)}
       <h3>Signed-in devices</h3><ul className="sessions">{d.sessions.map((s: any) => <li key={s.id}><span>{s.userAgent.match(/(Firefox|Edg|Chrome|Safari)/)?.[0].replace('Edg', 'Edge') ?? 'Browser'}{s.current && <b> (this device)</b>}</span><small className="mute">Last used {time(s.lastSeen)}</small></li>)}</ul>{d.sessions.length > 1 && <div><Button small kind="ghost" onClick={async () => { await api('/security/sessions', { method: 'DELETE' }); q.reload(); toast('Other devices signed out'); }}>Sign out other devices</Button></div>}</>}</Loaded>
-    {m === 'pin' && <Modal title={u.hasPin ? 'Change PIN' : 'Create PIN'} onClose={() => setM(null)}><Form onSubmit={() => a.run(async () => { await api('/security/pin', { body: { pin: f.pin, password: f.password } }); await finish('PIN saved'); })}><Field label="New 4-digit PIN" error={a.error?.fields.pin}><PinInput value={f.pin} onChange={pin => set({ ...f, pin })} /></Field><Field label="Repeat PIN" error={f.pin2.length === 4 && f.pin2 !== f.pin ? 'The PINs do not match' : undefined}><PinInput value={f.pin2} onChange={pin2 => set({ ...f, pin2 })} /></Field><Field label="Your password"><input type="password" autoComplete="current-password" {...bind('password')} /></Field><ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={f.pin.length !== 4 || f.pin !== f.pin2 || !f.password}>Save PIN</Button></Form></Modal>}
+    {m === 'pin' && <PinModal close={() => setM(null)} />}
     {m === 'password' && <Modal title="Change password" onClose={() => setM(null)}><Form onSubmit={() => a.run(async () => { await api('/security/password', { body: { current: f.current, password: f.password } }); await finish('Password changed'); })}><Field label="Current password"><input type="password" autoComplete="current-password" {...bind('current')} /></Field><Field label="New password" hint="At least 10 characters with a number" error={a.error?.fields.password}><input type="password" autoComplete="new-password" {...bind('password')} /></Field><ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={!f.current || !f.password}>Change password</Button></Form></Modal>}
     {m === 'totp' && <TotpModal secret={totp?.secret} base="" close={() => setM(null)} done={() => finish(u.totpEnabled ? 'Two-factor sign-in is off' : 'Two-factor sign-in is on')} />}</section>;
 }
 export function Notifications() {
-  const q = useApi('/notifications'), { refresh, me } = useMe();
+  const q = useApi('/notifications'), { refresh, me } = useMe(); useNews(q.reload);
   return <div className="stack narrow"><div className="between"><h1>Notifications</h1>{me.unread > 0 && <Button small kind="ghost" onClick={async () => { await api('/notifications/read', { body: {} }); await Promise.all([refresh(), q.reload()]); }}><Check size={16} />Mark all read</Button>}</div>
     <section className="card"><Loaded q={q}>{d => d.rows.length ? <ul className="notes">{d.rows.map((n: any) => <li key={n.id} className={n.read_at ? '' : 'new'}>{n.link ? <Link to={n.link}><b>{n.title}</b></Link> : <b>{n.title}</b>}<p>{n.body}</p><small className="mute">{time(n.created_at)}</small></li>)}</ul> : <Empty title="No notifications" />}</Loaded></section></div>;
 }

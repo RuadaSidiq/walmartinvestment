@@ -2,8 +2,8 @@ export const PERMISSIONS: Record<string, string> = {
   'overview.view': 'See the overview dashboard',
   'customers.view': 'View customers with contact details masked',
   'customers.sensitive': 'See unmasked contact and identity details',
-  'customers.manage': 'Suspend and reactivate customers',
-  'customers.limits': 'Set customer transaction limits',
+  'customers.manage': 'Suspend, edit, message and secure customer accounts',
+  'customers.limits': 'Set customer limits and turn account features on or off',
   'kyc.review': 'Approve or reject identity checks',
   'fraud.review': 'Review fraud flags',
   'treasury.view': 'View the demo treasury',
@@ -32,6 +32,8 @@ export const PERMISSIONS: Record<string, string> = {
 const all = Object.keys(PERMISSIONS), views = all.filter(p => p.endsWith('.view') && p !== 'outbox.view');
 export const ROLES: Record<string, [string, string, string[]]> = {
   super_admin: ['Super Administrator', 'Full control of the platform', all],
+  // Same powers, but admin.ts stops it touching the two top roles.
+  sub_super_admin: ['Sub Super Administrator', 'Full control, except adding, changing or removing Super and Sub Super Administrators', all],
   finance: ['Finance Administrator', 'Treasury, payments, payouts and reports', ['overview.view', 'customers.view', 'treasury.view', 'treasury.send', 'treasury.approve', 'transactions.view', 'transactions.reconcile', 'products.view', 'investments.view', 'returns.view', 'returns.calculate', 'returns.fund', 'payouts.approve', 'payouts.release', 'reports.view', 'reports.export']],
   investment_manager: ['Investment Manager', 'Products, applications and returns', ['overview.view', 'customers.view', 'products.view', 'products.manage', 'products.publish', 'investments.view', 'investments.approve', 'returns.view', 'returns.calculate', 'payouts.approve', 'reports.view']],
   support: ['Customer Support', 'Help customers with read-only access', ['overview.view', 'customers.view', 'transactions.view', 'products.view', 'investments.view']],

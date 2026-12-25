@@ -5,7 +5,9 @@ import { actor, adminAuth, amount, can, clearSession, dateRange, idemKey, isDate
 import { AppError, bad, conflict, denied, missing } from './errors.ts';
 import { ACC, balanceOf, insertTx, newRef, poolCode, post, walletCode } from './ledger.ts';
 import { decrypt, hashSecret, sha256, verifySecret } from './crypto.ts';
-import { passwordLogin, passwordRule, totpRoutes, useTotp } from './auth.ts';
+import { fullName, passwordLogin, passwordRule, phoneRule, totpRoutes, useTotp } from './auth.ts';
+import { ABILITIES, EXTRA_LIMITS, levelOf, limitsFor, requireRoom, type Ability } from './limits.ts';
+import { setPhoto } from './people.ts';
 import { audit } from './audit.ts';
 import { notify, templateDefaults, templates } from './notify.ts';
 import { fmt } from './money.ts';
@@ -38,7 +40,7 @@ r.post('/login/totp', limit('atotp', 20, 900), async (req, res) => {
 });
 r.post('/logout', async (req, res) => { const s = await loadSession(req, 'a'); if (s) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [s.token_hash]); clearSession(res, 'a'); res.json({ ok: true }); });
 r.use(adminAuth);
-r.get('/me', async (req, res) => res.json({ id: req.admin.id, name: req.admin.name, email: req.admin.email, role: (await one(pool, 'SELECT name FROM roles WHERE id=$1', [req.admin.role_id])).name, totpEnabled: req.admin.totp_enabled, permissions: [...req.perms!], today: await businessDate(), approvals: await getSetting('approvals') }));
+r.get('/me', async (req, res) => res.json({ id: req.admin.id, roleId: req.admin.role_id, name: req.admin.name, email: req.admin.email, role: (await one(pool, 'SELECT name FROM roles WHERE id=$1', [req.admin.role_id])).name, totpEnabled: req.admin.totp_enabled, permissions: [...req.perms!], today: await businessDate(), approvals: await getSetting('approvals') }));
 totpRoutes(r, 'admin_users', req => req.admin);
 r.post('/security/password', async (req, res) => {
   const d = parse(z.object({ current: z.string().max(128), password: passwordRule }), req.body);
@@ -76,23 +78,25 @@ r.get('/customers', can('customers.view'), async (req, res) => {
   if (q.q) w.add(`(p.first_name||' '||p.last_name ILIKE ? OR p.account_number ILIKE ? OR u.email = lower(?) OR u.phone = ?)`, like(q.q), like(q.q), String(q.q).trim(), String(q.q).trim());
   if (q.status) w.add('u.status=?', q.status);
   if (q.kyc) w.add('p.kyc_status=?', q.kyc);
-  const out = await page(req, 'u.id, u.email, u.phone, u.status, u.is_demo, u.created_at, p.first_name, p.last_name, p.account_number, p.kyc_status, a.balance', CUSTOMER, w, 'u.created_at DESC');
+  const out = await page(req, 'u.id, u.email, u.phone, u.status, u.is_demo, u.created_at, p.first_name, p.last_name, p.photo, p.restrictions, p.account_number, p.kyc_status, a.balance', CUSTOMER, w, 'u.created_at DESC');
   res.json({ ...out, rows: out.rows.map(x => mask(x, req.perms!.has('customers.sensitive'))) });
 });
 r.get('/customers/:id', can('customers.view'), async (req, res) => {
   const id = uuid(req.params.id), see = req.perms!.has('customers.sensitive');
-  const u = await one(pool, `SELECT u.id, u.email, u.phone, u.status, u.is_demo, u.created_at, u.email_verified_at, u.phone_verified_at, u.totp_enabled, p.first_name, p.last_name, p.account_number, p.kyc_status, p.per_tx_limit_override, p.daily_limit_override, p.country, p.city,
+  const u = await one(pool, `SELECT u.id, u.email, u.phone, u.status, u.is_demo, u.created_at, u.email_verified_at, u.phone_verified_at, u.totp_enabled, p.first_name, p.last_name, p.account_number, p.kyc_status, p.per_tx_limit_override, p.daily_limit_override, p.limit_overrides, p.restrictions, p.photo, p.discoverable, p.country, p.city, u.pin_hash IS NOT NULL has_pin,
+    greatest(u.locked_until, u.pin_locked_until) > now() locked, (SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>now()) devices,
     ${see ? 'p.address, p.date_of_birth,' : ''} a.balance, a.id account_id FROM ${CUSTOMER} WHERE u.id=$1`, [id]);
   if (!u) throw missing('Customer not found.');
-  const [kyc, tx, entries, inv, activity, flags] = await Promise.all([
+  const [kyc, tx, entries, inv, activity, flags, notes] = await Promise.all([
     many(pool, 'SELECT * FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC', [id]),
     many(pool, 'SELECT * FROM transactions WHERE user_id=$1 OR counterparty_user_id=$1 ORDER BY created_at DESC LIMIT 50', [id]),
     many(pool, 'SELECT e.id, e.side, e.amount, e.balance_after, j.description, j.created_at, t.reference FROM ledger_entries e JOIN ledger_journals j ON j.id=e.journal_id LEFT JOIN transactions t ON t.id=j.transaction_id WHERE e.account_id=$1 ORDER BY e.id DESC LIMIT 50', [u.account_id]),
     many(pool, `SELECT ${INVESTMENT} FROM ${INVESTMENT_FROM} WHERE i.user_id=$1 ORDER BY i.created_at DESC`, [id]),
     many(pool, `SELECT id, action, details, created_at, ip FROM audit_logs WHERE actor_id=$1 OR (entity_type='customer' AND entity_id=$1::text) ORDER BY id DESC LIMIT 50`, [id]),
-    many(pool, 'SELECT * FROM fraud_flags WHERE user_id=$1 ORDER BY id DESC', [id])]);
+    many(pool, 'SELECT * FROM fraud_flags WHERE user_id=$1 ORDER BY id DESC', [id]),
+    many(pool, 'SELECT n.id, n.body, n.created_at, a.name who FROM customer_notes n JOIN admin_users a ON a.id=n.admin_id WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 50', [id])]);
   if (see) await audit(pool, actor(req), 'customer.sensitive_viewed', ['customer', id]);
-  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, document_number_enc: undefined, document_number: see ? decrypt(k.document_number_enc) : '••••', test_ssn_last4: see ? k.test_ssn_last4 : null })), transactions: tx, entries, investments: inv, activity, flags });
+  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, document_number_enc: undefined, document_number: see ? decrypt(k.document_number_enc) : '••••', test_ssn_last4: see ? k.test_ssn_last4 : null })), transactions: tx, entries, investments: inv, activity, flags, notes, limits: await limitsFor(u), levelName: (await getSetting('levels'))[levelOf(u)].name });
 });
 r.post('/customers/:id/status', can('customers.manage'), async (req, res) => {
   const id = uuid(req.params.id), d = parse(z.object({ status: z.enum(['active', 'suspended']), reason: text(5, 300, 'Reason') }), req.body);
@@ -103,11 +107,82 @@ r.post('/customers/:id/status', can('customers.manage'), async (req, res) => {
   });
   res.json({ ok: true });
 });
+const reason = text(5, 300, 'Reason');
 r.post('/customers/:id/limits', can('customers.limits'), async (req, res) => {
   const id = uuid(req.params.id), lim = z.number().int().min(0).max(1e13).nullable();
-  const d = parse(z.object({ perTx: lim, daily: lim, reason: text(5, 300, 'Reason') }), req.body);
-  if (!(await pool.query('UPDATE customer_profiles SET per_tx_limit_override=$2, daily_limit_override=$3 WHERE user_id=$1', [id, d.perTx, d.daily])).rowCount) throw missing();
-  await audit(pool, actor(req), 'customer.limits_changed', ['customer', id], d); res.json({ ok: true });
+  // Null goes back to the level's limit. A limit that is left out stays as it is.
+  const d = parse(z.object({ perTx: lim, daily: lim, sendsPerDay: z.number().int().min(0).max(10_000).nullable().optional(), withdrawTx: lim.optional(), withdrawDaily: lim.optional(), maxBalance: lim.optional(), reason }), req.body);
+  await tx(async c => {
+    const p = await one(c, 'SELECT limit_overrides FROM customer_profiles WHERE user_id=$1 FOR UPDATE', [id]); if (!p) throw missing('Customer not found.');
+    const o = { ...p.limit_overrides }; for (const k of EXTRA_LIMITS) if (d[k] === null) delete o[k]; else if (d[k] !== undefined) o[k] = d[k];
+    await c.query('UPDATE customer_profiles SET per_tx_limit_override=$2, daily_limit_override=$3, limit_overrides=$4 WHERE user_id=$1', [id, d.perTx, d.daily, JSON.stringify(o)]);
+    await audit(c, actor(req), 'customer.limits_changed', ['customer', id], d);
+    await notify(c, id, 'account_changed', { event: 'The limits on your account changed. See them in your profile.' }, '/profile#limits');
+  });
+  res.json({ ok: true });
+});
+r.post('/customers/:id/controls', can('customers.limits'), async (req, res) => {
+  const id = uuid(req.params.id), d = parse(z.object({ off: z.array(z.enum(Object.keys(ABILITIES) as [Ability, ...Ability[]])).max(5), reason }), req.body);
+  await tx(async c => {
+    const p = await one(c, 'SELECT restrictions FROM customer_profiles WHERE user_id=$1 FOR UPDATE', [id]); if (!p) throw missing('Customer not found.');
+    const off = [...new Set(d.off)], stopped = off.filter(x => !p.restrictions.includes(x)), started = (p.restrictions as Ability[]).filter(x => !off.includes(x));
+    if (!stopped.length && !started.length) throw conflict('Nothing to change.');
+    await c.query('UPDATE customer_profiles SET restrictions=$2 WHERE user_id=$1', [id, off]);
+    await audit(c, actor(req), 'customer.controls_changed', ['customer', id], { turnedOff: stopped, turnedOn: started, reason: d.reason });
+    await notify(c, id, 'account_changed', { event: [...stopped.map(x => ABILITIES[x] + ' is now off.'), ...started.map(x => ABILITIES[x] + ' is on again.')].join(' ') }, '/profile#limits');
+  });
+  res.json({ ok: true });
+});
+// Each one is recorded with its reason. None of them can move money.
+const ACTIONS: Record<string, { sql: string; tell?: string }> = {
+  sign_out: { sql: 'DELETE FROM sessions WHERE user_id=$1', tell: 'You were signed out on every device' },
+  reset_pin: { sql: 'UPDATE users SET pin_hash=NULL, failed_pins=0, pin_locked_until=NULL WHERE id=$1', tell: 'Your transaction PIN was removed. Create a new one before your next payment' },
+  unlock: { sql: 'UPDATE users SET failed_logins=0, locked_until=NULL, failed_pins=0, pin_locked_until=NULL WHERE id=$1' },
+  totp_off: { sql: 'UPDATE users SET totp_enabled=false, totp_secret_enc=NULL WHERE id=$1', tell: 'Two-factor sign-in was turned off by our team' },
+  hide: { sql: 'UPDATE customer_profiles SET discoverable=false WHERE user_id=$1' },
+  show: { sql: 'UPDATE customer_profiles SET discoverable=true WHERE user_id=$1' },
+};
+r.post('/customers/:id/actions', can('customers.manage'), async (req, res) => {
+  const id = uuid(req.params.id), d = parse(z.object({ action: z.enum(['sign_out', 'reset_pin', 'unlock', 'totp_off', 'hide', 'show', 'remove_photo', 'recheck_id']), reason }), req.body);
+  if (!await one(pool, 'SELECT 1 FROM users WHERE id=$1', [id])) throw missing('Customer not found.');
+  if (d.action === 'remove_photo') await setPhoto(id, null);
+  await tx(async c => {
+    const a = ACTIONS[d.action];
+    if (a) await c.query(a.sql, [id]);
+    if (d.action === 'recheck_id') {
+      if (!(await c.query(`UPDATE customer_profiles SET kyc_status='rejected' WHERE user_id=$1 AND kyc_status IN ('approved','pending')`, [id])).rowCount) throw conflict('There is no identity check to repeat.');
+      await c.query(`UPDATE kyc_records SET status='rejected', reason=$2, reviewed_by=$3, reviewed_at=now() WHERE id=(SELECT id FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1)`, [id, d.reason, req.admin.id]);
+      await notify(c, id, 'kyc_rejected', { reason: d.reason }, '/profile');
+    }
+    if (a?.tell) await notify(c, id, 'security', { event: a.tell });
+    await audit(c, actor(req), 'customer.' + d.action, ['customer', id], { reason: d.reason });
+  });
+  res.json({ ok: true });
+});
+r.patch('/customers/:id', can('customers.manage'), async (req, res) => {
+  const id = uuid(req.params.id), d = parse(z.object({ fullName, email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200), phone: phoneRule.nullable(), reason }), req.body);
+  if (!req.perms!.has('customers.sensitive')) throw denied(); // the form needs the real details, not the masked ones
+  await tx(async c => {
+    const u = await one(c, 'SELECT email, phone FROM users WHERE id=$1 FOR UPDATE', [id]); if (!u) throw missing('Customer not found.');
+    if (await one(c, 'SELECT 1 FROM users WHERE id<>$1 AND (email=$2 OR phone=$3)', [id, d.email, d.phone])) throw conflict('Another account already uses that email or phone number.', 'exists');
+    await c.query(`UPDATE users SET email=$2, phone=$3, email_verified_at=CASE WHEN email=$2 THEN email_verified_at END, phone_verified_at=CASE WHEN phone=$3 THEN phone_verified_at END WHERE id=$1`, [id, d.email, d.phone]);
+    await c.query('UPDATE customer_profiles SET first_name=$2, last_name=$3 WHERE user_id=$1', [id, d.fullName.firstName, d.fullName.lastName]);
+    await audit(c, actor(req), 'customer.details_changed', ['customer', id], { emailChanged: u.email !== d.email, phoneChanged: u.phone !== d.phone, reason: d.reason });
+    await notify(c, id, 'security', { event: 'Your name or contact details were changed by our team' });
+  });
+  res.json({ ok: true });
+});
+r.post('/customers/:id/message', can('customers.manage'), async (req, res) => {
+  const id = uuid(req.params.id), d = parse(z.object({ title: text(3, 80, 'Title'), message: text(5, 1000, 'Message') }), req.body);
+  if (!await one(pool, 'SELECT 1 FROM users WHERE id=$1', [id])) throw missing('Customer not found.');
+  await tx(async c => { await notify(c, id, 'admin_message', d); await audit(c, actor(req), 'customer.messaged', ['customer', id], { title: d.title }); });
+  res.status(201).json({ ok: true });
+});
+r.post('/customers/:id/notes', can('customers.manage'), async (req, res) => {
+  const id = uuid(req.params.id), d = parse(z.object({ body: text(2, 1000, 'Note') }), req.body);
+  if (!await one(pool, 'SELECT 1 FROM users WHERE id=$1', [id])) throw missing('Customer not found.');
+  await pool.query('INSERT INTO customer_notes(user_id,admin_id,body) VALUES ($1,$2,$3)', [id, req.admin.id, d.body]);
+  await audit(pool, actor(req), 'customer.note_added', ['customer', id]); res.status(201).json({ ok: true });
 });
 r.get('/kyc', can('kyc.review'), async (req, res) => {
   const w = new Where().add('k.status=?', req.query.status || 'pending');
@@ -135,6 +210,7 @@ async function moveTreasury(c: Tx, req: Request, d: { userId: string; direction:
   const credit = d.direction === 'credit', w = walletCode(d.userId);
   const t = await insertTx(c, { type: credit ? 'treasury_credit' : 'treasury_debit', kind: 'ADJ', reference, status: 'completed', userId: d.userId, amount: d.amount, admin: preparedBy, description: credit ? 'Demo funds from the platform' : 'Wallet adjustment', metadata: { note: d.reason } });
   await post(c, t.id, `${credit ? 'Demo funds sent' : 'Wallet adjustment'}: ${d.reason}`, credit ? [[ACC.treasury, 'D', d.amount], [w, 'C', d.amount]] : [[w, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
+  if (credit) await requireRoom(c, d.userId, 'That would take the customer over the maximum balance set for the account. Raise the maximum first.');
   await notify(c, d.userId, credit ? 'funds_received' : 'funds_removed', { amount: fmt(d.amount), ref: reference, reason: d.reason }, '/activity/' + t.id);
   await audit(c, actor(req), credit ? 'treasury.sent' : 'treasury.removed', ['customer', d.userId], { amount: d.amount, reference, reason: d.reason, preparedBy });
   return t;
@@ -457,21 +533,27 @@ r.post('/demo-clock', can('settings.manage'), async (req, res) => {
 });
 r.get('/admins', can('admins.manage'), async (_q, res) => res.json({ rows: await many(pool, 'SELECT a.id, a.name, a.email, a.status, a.role_id, r.name role, a.totp_enabled, a.created_at FROM admin_users a JOIN roles r ON r.id=a.role_id ORDER BY a.created_at'),
   roles: await many(pool, `SELECT r.*, array(SELECT p.description FROM role_permissions x JOIN permissions p ON p.id=x.permission_id WHERE x.role_id=r.id ORDER BY p.id) permissions FROM roles r ORDER BY r.name`) }));
+/** Only a Super Administrator decides who holds the two top roles, so a sub administrator cannot promote anyone, themselves included. */
+const TOP = ['super_admin', 'sub_super_admin'];
+const guardTop = (req: Request, ...roles: string[]) => { if (req.admin.role_id !== 'super_admin' && roles.some(x => TOP.includes(x))) throw denied('Only a Super Administrator can add or change Super and Sub Super Administrators.'); };
 r.post('/admins', can('admins.manage'), async (req, res) => {
   const d = parse(z.object({ name: text(2, 80, 'Name'), email: z.string().trim().toLowerCase().email('Enter a valid email address'), roleId: text(1, 40, 'Role'), password: passwordRule }), req.body);
   if (!await one(pool, 'SELECT 1 FROM roles WHERE id=$1', [d.roleId])) throw bad('Choose a role.');
+  guardTop(req, d.roleId);
   const a = await one(pool, 'INSERT INTO admin_users(name,email,role_id,password_hash) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id', [d.name, d.email, d.roleId, await hashSecret(d.password)]);
   if (!a) throw conflict('An administrator already uses that email.');
   await audit(pool, actor(req), 'admin.created', ['admin', a.id], { email: d.email, role: d.roleId }); res.status(201).json(a);
 });
 r.patch('/admins/:id', can('admins.manage'), async (req, res) => {
-  const d = parse(z.object({ roleId: text(1, 40, 'Role'), status: z.enum(['active', 'disabled']) }), req.body), id = uuid(req.params.id);
+  const d = parse(z.object({ roleId: text(1, 40, 'Role'), status: z.enum(['active', 'disabled']), password: passwordRule.optional() }), req.body), id = uuid(req.params.id);
   if (id === req.admin.id) throw denied('You cannot change your own role or status.');
   if (!await one(pool, 'SELECT 1 FROM roles WHERE id=$1', [d.roleId])) throw bad('Choose a role.');
   await tx(async c => {
-    await c.query('UPDATE admin_users SET role_id=$2, status=$3 WHERE id=$1', [id, d.roleId, d.status]);
-    if (d.status === 'disabled') await c.query('DELETE FROM sessions WHERE admin_id=$1', [id]);
-    await audit(c, actor(req), 'admin.updated', ['admin', id], d);
+    const was = await one(c, 'SELECT role_id FROM admin_users WHERE id=$1 FOR UPDATE', [id]); if (!was) throw missing();
+    guardTop(req, was.role_id, d.roleId);
+    await c.query('UPDATE admin_users SET role_id=$2, status=$3, password_hash=coalesce($4,password_hash), failed_logins=0, locked_until=NULL WHERE id=$1', [id, d.roleId, d.status, d.password ? await hashSecret(d.password) : null]);
+    if (d.status === 'disabled' || d.password) await c.query('DELETE FROM sessions WHERE admin_id=$1', [id]);
+    await audit(c, actor(req), 'admin.updated', ['admin', id], { roleId: d.roleId, status: d.status, passwordReset: !!d.password });
   });
   res.json({ ok: true });
 });

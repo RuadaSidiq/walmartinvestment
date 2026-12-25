@@ -24,6 +24,12 @@ export function Logo({ light, tag }: { light?: boolean; tag?: string }) {
   return <span className={'logo' + (light ? ' light' : '')}>{c.branding.logoId ? <img src={`/api/media/${c.branding.logoId}`} alt="" /> :
     <svg viewBox="0 0 32 32" aria-hidden><path d="M4 23C9 11 12 8 16 8s7 3 12 15M10.500 24c2.500-5.500 3.500-7.500 5.500-7.500s3 2 5.500 7.500" fill="none" stroke="currentColor" strokeWidth="3.200" strokeLinecap="round" /></svg>}<b>{c.brand}</b>{tag && <em>{tag}</em>}</span>;
 }
+const TINTS = [['#123B2A', '#C8F169'], ['#CFE0D5', '#123B2A'], ['#E6D3A3', '#4A3508'], ['#C9D8E8', '#1F3A57'], ['#EBCBBE', '#6B2A18']];
+/** A person's picture, or their initials on a colour that stays the same for that name. */
+export function Avatar({ name, photo, size = 40 }: { name: string; photo?: string | null; size?: number }) {
+  const [broken, setBroken] = useState<string | null>(null), w = name.trim().split(/\s+/), [bg, fg] = TINTS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+  return photo && broken !== photo ? <img className="avatar" src={photo} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBroken(photo)} /> : <span className="avatar" aria-hidden style={{ width: size, height: size, background: bg, color: fg, fontSize: size * .38 }}>{((w[0]?.[0] ?? '') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase()}</span>;
+}
 export const Spinner = () => <Loader2 className="spin" aria-label="Loading" />;
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'accent' | 'ghost' | 'danger' | 'plain'; busy?: boolean; small?: boolean };
 export const Button = ({ kind = 'primary', busy, small, children, className = '', ...p }: BtnProps) => <button type="button" {...p} className={`btn ${kind} ${small ? 'small' : ''} ${className}`} disabled={p.disabled || busy}>{busy && <Loader2 className="spin" size={16} />}{children}</button>;

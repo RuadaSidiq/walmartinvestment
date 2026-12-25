@@ -6,6 +6,8 @@ import { authRoutes, profileRoutes } from './auth.ts';
 import { passkeyLogin, passkeyManage } from './passkeys.ts';
 import { walletRoutes } from './wallet.ts';
 import { investRoutes, publicProducts } from './invest.ts';
+import { peopleRoutes } from './people.ts';
+import { pushRoutes } from './push.ts';
 import { handleWebhook } from './provider.ts';
 import { csrf, limit, onError, uuid } from './http.ts';
 import { AppError, missing } from './errors.ts';
@@ -43,7 +45,7 @@ export function createApp() {
   api.get('/health', async (_q, res) => { await pool.query('SELECT 1'); res.json({ ok: true }); });
   api.use('/admin', adminRoutes);
   const maintenance: RequestHandler = async (_q, _s, next) => { const m = await getSetting('maintenance'); if (m.enabled) throw new AppError(503, 'maintenance', m.message); next(); };
-  api.use(maintenance, authRoutes, passkeyLogin, passkeyManage, profileRoutes, walletRoutes, investRoutes);
+  api.use(maintenance, authRoutes, passkeyLogin, passkeyManage, profileRoutes, pushRoutes, peopleRoutes, walletRoutes, investRoutes);
   api.use(() => { throw missing(); });
   app.use('/api', api);
   const dist = fileURLToPath(new URL('../../web/dist', import.meta.url));

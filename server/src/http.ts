@@ -56,7 +56,7 @@ export const customerAuth: RequestHandler = async (req, _res, next) => {
   const s = await loadSession(req, 'c');
   if (!s || s.mfa_pending) throw signIn();
   req.session = s;
-  req.user = await one(pool, 'SELECT u.*, p.first_name, p.last_name, p.account_number, p.kyc_status, p.per_tx_limit_override, p.daily_limit_override FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE u.id=$1', [s.user_id]);
+  req.user = await one(pool, 'SELECT u.*, p.first_name, p.last_name, p.account_number, p.kyc_status, p.per_tx_limit_override, p.daily_limit_override, p.limit_overrides, p.restrictions, p.photo, p.discoverable FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE u.id=$1', [s.user_id]);
   if (req.user.status !== 'active') throw new AppError(403, 'suspended', 'This account is suspended. Contact support.');
   next();
 };

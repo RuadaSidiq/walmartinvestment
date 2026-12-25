@@ -31,6 +31,9 @@ One Node process serves the API and both web apps. PostgreSQL holds everything.
 - Treasury movements and payouts at or above the configured amounts need two different administrators.
 - Contact details are masked for roles without access.
 - Every administrative action goes to an audit log the database will not let anyone alter.
+- Limits come from the customer's level (`settings.levels`), then anything set on the account (`limits.ts`). The most an account can hold is checked after the credit, inside the same database transaction, so it cannot be raced. Payouts and refunds are never blocked by it.
+- Only a Super Administrator can add or change Super and Sub Super Administrators.
+- `push.ts` accepts only the known browser push services as delivery addresses. Its keys are created on first use and kept encrypted in the database.
 
 ## Security
 

@@ -17,15 +17,15 @@ let sent: any[] = []; const good = async (m: any) => { sent.push(m); return { ok
 test('sign-up, code and transfer emails are sent; codes stay private', async () => {
   const r = await post('/register', person('delivered+a@resend.dev')); assert.ok(r.ok, await r.clone().text());
   const cookie = r.headers.getSetCookie()[0].split(';')[0], u = await one(pool, `SELECT * FROM users WHERE email='delivered+a@resend.dev'`);
-  await notify(pool, u.id, 'transfer_received', { from: 'Ama M.', amount: '$5.00', ref: 'X' });
-  assert.equal((await one(pool, `SELECT status FROM message_outbox WHERE body LIKE 'Ama M.%' AND channel='email'`)).status, 'held_demo', 'unverified address gets no transfer mail');
+  await notify(pool, u.id, 'transfer_received', { from: 'Ama M.', amount: '$5.00', balance: '$9.00', ref: 'X' });
+  assert.equal((await one(pool, `SELECT status FROM message_outbox WHERE body LIKE '$5.00 from Ama M.%' AND channel='email'`)).status, 'held_demo', 'unverified address gets no transfer mail');
   const s = await (await post('/verify/email/send', {}, cookie)).json(); assert.deepEqual(s, { sent: true });
   await pool.query(`UPDATE users SET phone='0244000111' WHERE id=$1`, [u.id]); assert.match((await (await post('/verify/phone/send', {}, cookie)).json()).demoCode, /^\d{6}$/);
   await deliverEmails(good); assert.equal(sent.length, 2); assert.match(sent[0].subject, /Welcome, Esi/); assert.match(sent[0].body, /Demo: no real money/);
   const code = sent[1].body.match(/\d{6}/)[0]; assert.ok(!(await one(pool, 'SELECT body FROM message_outbox WHERE id=$1', [sent[1].id])).body.includes(code));
   assert.ok((await post('/verify/email/confirm', { code }, cookie)).ok);
-  await notify(pool, u.id, 'transfer_sent', { to: 'Ama M.', amount: '$5.00', ref: 'X' }); await notify(pool, u.id, 'maturity_soon', { product: 'P', date: 'D' });
-  sent = []; await deliverEmails(good); assert.deepEqual(sent.map(m => m.subject), ['[Crestfield] Transfer sent']); assert.match(sent[0].body, /^\$5\.00 was sent to Ama M\. Ref X\./); await deliverEmails(good); assert.equal(sent.length, 1);
+  await notify(pool, u.id, 'transfer_sent', { to: 'Ama M.', amount: '$5.00', balance: '$9.00', ref: 'X' }); await notify(pool, u.id, 'maturity_soon', { product: 'P', date: 'D' });
+  sent = []; await deliverEmails(good); assert.deepEqual(sent.map(m => m.subject), ['[Crestfield] You sent $5.00']); assert.match(sent[0].body, /^\$5\.00 was sent to Ama M\. Your balance is now \$9\.00\. Ref X\./); await deliverEmails(good); assert.equal(sent.length, 1);
 });
 test('reserved addresses are never mailed', async () => {
   assert.ok((await post('/register', person('b@demo.example'))).ok); assert.deepEqual((await many(pool, `SELECT DISTINCT status FROM message_outbox WHERE recipient='b@demo.example'`)).map(r => r.status), ['held_demo']);

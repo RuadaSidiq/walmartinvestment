@@ -2,6 +2,7 @@
 import { pool } from './db.ts';
 import { settlePending } from './provider.ts';
 import { runReturns } from './returns.ts';
+import { deliverPush } from './push.ts';
 import { deliverEmails, emailLive } from './email.ts';
 /** `active` lets a host that bills by use stop the short timers, and so the database, between visits. */
 export function startJobs(active = () => true) {
@@ -11,7 +12,7 @@ export function startJobs(active = () => true) {
   }
   const every = (ms: number, key: number, fn: () => Promise<unknown>) => { let busy = false; return setInterval(() => { if (busy || !active()) return; busy = true; exclusive(key, fn).catch(console.error).finally(() => { busy = false; }); }, ms); };
   const hourly = () => exclusive(72, () => runReturns()).then(() => pool.query(`DELETE FROM sessions WHERE expires_at<now()`)).then(() => pool.query('DELETE FROM webauthn_challenges WHERE expires_at<now()')).catch(console.error);
-  const timers = [every(3000, 71, () => settlePending()), ...(emailLive ? [every(2000, 73, () => deliverEmails())] : []), setInterval(hourly, 3600_000)];
+  const timers = [every(3000, 71, () => settlePending()), every(2000, 74, () => deliverPush()), ...(emailLive ? [every(2000, 73, () => deliverEmails())] : []), setInterval(hourly, 3600_000)];
   hourly();
   return () => timers.forEach(clearInterval);
 }

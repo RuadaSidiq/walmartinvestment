@@ -17,12 +17,12 @@ const server = spawn('node', ['server/src/index.ts'], { env, stdio: ['ignore', '
 for (let i = 0; i < 50; i++) { if (await fetch(base + '/api/health').then(r => r.ok, () => false)) break; await new Promise(r => setTimeout(r, 200)); }
 mkdirSync('e2e/shots', { recursive: true });
 const browser = await chromium.launch(), errors = []; let current, n = 0;
-async function app(viewport) { const x = await browser.newContext({ viewport }), p = await x.newPage(); p.setDefaultTimeout(8000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/status of 4\d\d/.test(m.text()) && errors.push(m.text())); return p; }
+async function app(viewport, more) { const x = await browser.newContext({ viewport, ...more }), p = await x.newPage(); p.setDefaultTimeout(8000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/status of 4\d\d/.test(m.text()) && errors.push(m.text())); return p; }
 const step = async (label, f) => { await f(); console.log(`ok ${++n} ${label}`); };
 const btn = (p, name, exact = true) => p.getByRole('button', { name, exact });
 const phone = { width: 390, height: 844 }, desk = { width: 1360, height: 860 };
 try {
-  const me = current = await app(phone), boss = await app(desk), fin = await app(desk);
+  const me = current = await app(phone, { isMobile: true, hasTouch: true }), boss = await app(desk), fin = await app(desk);
   const login = async (p, email) => { await p.goto(base + '/admin'); await p.getByLabel('Work email').fill(email); await p.getByLabel('Password').fill(adminPw); await btn(p, 'Sign in').click(); await p.getByRole('heading', { name: 'Demo treasury' }).waitFor(); };
   await Promise.all([login(boss, 'super.admin@crestfield.example'), login(fin, 'finance@crestfield.example')]);
   await step('customer registers from the public page and starts at zero', async () => {
@@ -33,33 +33,44 @@ try {
   });
   await step('admin finds the new customer and sends demo funds', async () => {
     current = boss; await boss.getByRole('link', { name: 'All customers' }).click(); await boss.getByRole('link', { name: 'Esi Walker' }).click(); await btn(boss, 'Send demo funds').click(); const d = boss.getByRole('dialog');
-    await d.getByLabel('Amount').fill('5000'); await d.getByLabel('Reason').fill('Welcome funds'); await btn(d, 'Send demo funds').click(); await boss.getByText('$5,000.00 sent to Esi Walker').waitFor(); await boss.getByText('Demo funds sent: Welcome funds').waitFor();
+    await d.getByLabel('Amount').fill('5000'); await d.getByLabel('Reason').fill('Welcome funds'); await btn(d, 'Send demo funds').click(); await boss.getByText('$5,000.00 sent to Esi Walker').waitFor(); await btn(boss, 'Ledger').click(); await boss.getByText('Demo funds sent: Welcome funds').waitFor();
     current = me; await me.reload(); await me.getByText('$5,000.00').first().waitFor();
   });
   await step('customer verifies email, sets a PIN, and must finish the profile before sending', async () => {
     await me.getByRole('link', { name: 'Profile', exact: true }).click();
     { await btn(me, 'Verify').first().click(); const d = me.getByRole('dialog'); const code = await d.locator('.notice b').innerText(); await d.getByLabel('6-digit code').fill(code); await btn(d, 'Confirm').click(); await d.waitFor({ state: 'detached' }); }
     await btn(me, 'Create PIN').click(); const d = me.getByRole('dialog'); await d.getByLabel('New 4-digit PIN').fill('2580'); await d.getByLabel('Repeat PIN').fill('2580'); await d.getByLabel('Your password').fill('made-up-pass-1'); await btn(d, 'Save PIN').click(); await d.waitFor({ state: 'detached' });
-    await me.goto(base + '/send'); await me.getByText('Finish your profile before your first transaction').waitFor(); assert.equal(await btn(me, 'Another customer', false).count(), 0); await me.getByRole('link', { name: 'Finish profile' }).click();
+    await me.goto(base + '/send'); await me.getByText('Finish your profile before your first transaction').waitFor(); assert.equal(await me.getByRole('searchbox').count(), 0); await me.getByRole('link', { name: 'Finish profile' }).click();
     await me.getByLabel('Country').selectOption('Ghana'); await me.getByLabel('Physical address').fill('2 Test Road, Accra'); await me.getByLabel('Date of birth').fill('1992-04-03'); await btn(me, 'Add test ID front').click(); await btn(me, 'Add test ID back').click(); await me.getByLabel('SSN (made-up)').fill('123456789');
     let left = false; me.on('request', r => { if (r.url().endsWith('/api/kyc') && r.postData()?.includes('123-45')) left = true; }); await btn(me, 'Finish profile').click(); await me.getByText('Use a made-up number that starts with 000').waitFor(); assert.ok(!left, 'a possibly real number must not leave the browser');
-    await me.getByLabel('SSN (made-up)').fill('000123456'); await me.screenshot({ path: 'e2e/shots/finish.png', fullPage: true }); await btn(me, 'Finish profile').click(); await me.getByRole('heading', { name: 'Send money' }).waitFor(); await btn(me, 'Another customer', false).waitFor(); await me.goto(base + '/profile');
+    await me.getByLabel('SSN (made-up)').fill('000123456'); await me.screenshot({ path: 'e2e/shots/finish.png', fullPage: true }); await btn(me, 'Finish profile').click(); await me.getByRole('heading', { name: 'Send money' }).waitFor(); await me.getByRole('searchbox', { name: 'Who to pay' }).waitFor(); await me.goto(base + '/profile');
   });
   await step('biometric sign-in works with a platform authenticator', async () => {
     const cdp = await me.context().newCDPSession(me); await cdp.send('WebAuthn.enable'); await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
     await btn(me, 'Add this device').click(); await me.getByText('Biometric sign-in added').waitFor(); await btn(me, 'Sign out').click(); await btn(me, 'Use fingerprint or face').click(); await me.getByRole('heading', { name: 'Esi Walker' }).waitFor();
   });
   await step('compliance decision is approved in the admin queue', async () => { current = boss; await boss.getByRole('link', { name: 'Identity checks' }).click(); await btn(boss.getByRole('row', { name: /Esi Walker/ }), 'National ID, front and back').click(); await boss.getByRole('img', { name: 'Test National ID, back' }).waitFor(); await boss.screenshot({ path: 'e2e/shots/id.png' }); await btn(boss, 'Close').click(); await boss.getByRole('row', { name: /Esi Walker/ }).getByRole('button', { name: 'Approve' }).click(); await btn(boss.getByRole('dialog'), 'Approve').click(); await boss.getByText('Decision saved').waitFor(); });
-  await step('internal transfer with review, PIN and receipt', async () => {
-    current = me; await me.goto(base + '/send'); await btn(me, 'Another customer', false).click(); await me.getByLabel(/Account number, email/).fill('ama@demo.crestfield.example'); await btn(me, 'Check recipient').click(); await me.getByText('Ama M.').waitFor(); await me.getByLabel('Amount').fill('250'); await btn(me, 'Review').click(); await me.getByText('Free').waitFor();
-    await me.getByLabel('Transaction PIN').fill('1470'); await btn(me, 'Send $250.00').click(); await me.getByText(/Wrong PIN/).waitFor(); await me.getByLabel('Transaction PIN').fill('2580'); await btn(me, 'Send $250.00').click(); await me.getByRole('heading', { name: 'All done' }).waitFor();
+  await step('profile picture is shrunk on the phone and shown', async () => {
+    current = me; await me.goto(base + '/profile'); const png = Buffer.from(await me.evaluate(() => { const c = document.createElement('canvas'); c.width = 900; c.height = 1400; const g = c.getContext('2d'); g.fillStyle = '#d08a1d'; g.fillRect(0, 0, 900, 1400); return c.toDataURL().split(',')[1]; }), 'base64');
+    await me.getByLabel('Profile picture').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: png }); await me.getByText('Picture saved').waitFor(); const src = await me.locator('.photo img').getAttribute('src'); const head = Buffer.from(await (await me.request.get(base + src)).body()); assert.equal(head.readUInt16BE(0), 0xffd8);
+  });
+  await step('send: names are suggested, keypad, PIN, balance drops', async () => {
+    const keys = async s => { for (const k of s) await btn(me, k === '.' ? 'Decimal point' : k).tap(); };
+    await me.goto(base + '/send'); await btn(me, /^Kofi Boateng/, false).waitFor(); await me.getByRole('searchbox', { name: 'Who to pay' }).fill('men'); await btn(me, /^Ama Mensah/, false).tap(); await keys('9999'); await me.getByText('You have $5,000.00 available').waitFor(); for (let i = 0; i < 4; i++) await btn(me, 'Delete').tap(); await keys('250'); assert.ok(!await me.locator('.top nav').isVisible(), 'the tab bar steps aside');
+    await me.getByLabel('Note (optional)').fill('Lunch'); await btn(me, 'Continue with $250.00').tap(); await me.getByText('$4,750.00').waitFor(); await keys('1470'); await btn(me, 'Send $250.00').tap(); await me.getByText(/Wrong PIN/).waitFor(); await keys('2580'); await btn(me, 'Send $250.00').tap(); await me.getByRole('heading', { name: '$250.00 sent to Ama' }).waitFor(); await me.getByText('Your balance is now $4,750.00').waitFor();
     const [dl] = await Promise.all([me.waitForEvent('download'), me.getByRole('link', { name: 'Download receipt' }).click()]); assert.match(dl.suggestedFilename(), /^CF-TRF-.*\.pdf$/);
+    await me.getByRole('link', { name: 'Done' }).tap(); await me.locator('.money-now strong', { hasText: '$4,750.00' }).waitFor(); await me.goto(base + '/send'); await me.getByRole('heading', { name: 'Recent' }).waitFor(); await btn(me, 'Ama Mensah').waitFor();
+  });
+  await step('money received shows up by itself while the app is open', async () => {
+    const pal = await app(phone, { isMobile: true, hasTouch: true }); current = pal; await pal.goto(base + '/login'); await pal.getByLabel('Email').fill('ama@demo.crestfield.example'); await pal.getByLabel('Password').fill(text.match(/Customer password: (.+)/)[1]); await btn(pal, 'Sign in').click(); await pal.getByText('Esi Walker').first().waitFor(); await pal.goto(base + '/send');
+    await pal.getByRole('searchbox').fill('Esi W'); await btn(pal, /^Esi Walker/, false).tap(); await pal.getByLabel('Amount').fill('1.25'); await btn(pal, 'Continue with $1.25').tap(); await me.goto(base); await me.locator('.money-now strong', { hasText: '$4,750.00' }).waitFor(); await pal.getByLabel('Transaction PIN').fill(text.match(/Customer PIN: (.+)/)[1]); await btn(pal, 'Send $1.25').tap(); await pal.getByRole('heading', { name: '$1.25 sent to Esi' }).waitFor();
+    current = me; await me.locator('.money-now strong', { hasText: '$4,751.25' }).waitFor({ timeout: 25000 }); await me.getByText('Ama Mensah sent you $1.25').first().waitFor(); await pal.context().close();
   });
   await step('mobile money payment settles, a rejected one is refunded', async () => {
     for (const [acct, title] of [['0551112222', 'All done'], ['0551110000', 'Payment failed']]) { await me.goto(base + '/send'); await btn(me, 'Mobile money', false).click(); await me.getByLabel('Mobile number').fill(acct); await btn(me, 'Check recipient').click(); await me.getByLabel('Amount').fill('100'); await btn(me, 'Review').click(); await me.getByLabel('Transaction PIN').fill('2580'); await btn(me, 'Send $100.00').click(); await me.getByRole('heading', { name: title }).waitFor({ timeout: 15000 }); }
-    await me.goto(base); assert.equal(await me.locator('.money-now strong').innerText(), '$4,648.75');
+    await me.goto(base); assert.equal(await me.locator('.money-now strong').innerText(), '$4,650.00');
   });
-  await step('sandbox deposit', async () => { await me.getByRole('link', { name: 'Add money' }).click(); await me.getByLabel('Amount').fill('351.25'); await btn(me, 'Continue').click(); await btn(me, 'Simulate successful payment').click(); await me.getByRole('heading', { name: 'Money added' }).waitFor(); });
+  await step('sandbox deposit', async () => { await me.getByRole('link', { name: 'Add money' }).click(); await me.getByLabel('Amount').fill('350'); await btn(me, 'Continue').click(); await btn(me, 'Simulate successful payment').click(); await me.getByRole('heading', { name: 'Money added' }).waitFor(); });
   await step('admin creates and publishes a product, and the customer sees it', async () => {
     current = boss; await boss.goto(base + '/admin/products/new'); await boss.getByLabel('Name', { exact: true }).fill('Cold Store Note'); await boss.getByLabel('Category').selectOption({ label: 'Agriculture' }); await boss.getByLabel('Description').fill('Models finance for a shared cold store.'); await boss.getByLabel('Minimum').fill('100'); await boss.getByLabel('Maximum', { exact: true }).fill('5000'); await boss.getByLabel('Total capacity').fill('20000'); await boss.getByLabel('Rate per year (%)').fill('12'); await boss.getByLabel('Try an amount').fill('5000'); await boss.getByText('$5,600.00').waitFor();
     await btn(boss, 'Save draft').click(); await boss.getByRole('heading', { name: 'Cold Store Note', level: 1 }).waitFor(); await btn(boss, 'Publish').click(); await btn(boss.getByRole('dialog'), 'Publish').click(); await boss.getByText('Version 1 is live').waitFor();
@@ -86,8 +97,21 @@ try {
     // The closed app answers 503 on purpose; nothing else may.
     for (let i = errors.length; i--;) if (/status of 503/.test(errors[i])) errors.splice(i, 1);
   });
+  await step('staff limits, switches and the sub super administrator', async () => {
+    current = boss; await boss.goto(base + '/admin/customers?'); await boss.getByRole('link', { name: 'Esi Walker' }).click(); await boss.getByLabel('One withdrawal').fill('75'); await boss.getByLabel('Times they can send in 24 hours').fill('3'); await boss.getByLabel('Reason for the limits').fill('Small account'); await btn(boss, 'Save limits').click(); await boss.getByText('Limits saved').waitFor();
+    await boss.getByLabel('Send money').uncheck(); await btn(boss, 'Save changes').click(); await boss.getByRole('dialog').getByLabel('Reason').fill('Paused for checks'); await btn(boss.getByRole('dialog'), 'Save changes').click(); await boss.getByText('Account updated').waitFor(); await boss.screenshot({ path: 'e2e/shots/controls.png', fullPage: true });
+    await me.goto(base + '/send'); await me.getByText('Sending is turned off on your account').waitFor(); await me.goto(base + '/profile'); await me.getByText('$75.00').waitFor();
+    await boss.getByLabel('Send money').check(); await btn(boss, 'Save changes').click(); await boss.getByRole('dialog').getByLabel('Reason').fill('Checks finished'); await btn(boss.getByRole('dialog'), 'Save changes').click(); await boss.getByRole('dialog').waitFor({ state: 'detached' });
+    await boss.goto(base + '/admin/admins'); await btn(boss, 'Add administrator').click(); const d = boss.getByRole('dialog'); await d.getByLabel('Name').fill('Deputy Person'); await d.getByLabel('Email').fill('deputy@crestfield.example'); await d.getByLabel('Temporary password').fill('made-up-pass-9'); await d.getByLabel('Role').selectOption({ label: 'Sub Super Administrator' }); await btn(d, 'Save').click(); await boss.getByRole('row', { name: /Deputy Person/ }).getByText('Sub Super Administrator').waitFor();
+  });
+  await step('installable: manifest, icons, and a plain page when offline', async () => {
+    current = me; await me.goto(base); const m = await (await me.request.get(base + '/manifest.webmanifest')).json(); assert.equal(m.display, 'standalone'); for (const i of m.icons) { const r = await me.request.get(base + i.src); assert.equal(r.headers()['content-type'], 'image/png'); }
+    await me.evaluate(() => navigator.serviceWorker.ready); await me.reload(); await me.waitForFunction(() => navigator.serviceWorker.controller); await me.context().setOffline(true); await me.goto(base + '/activity'); await me.getByRole('heading', { name: 'You are offline' }).waitFor(); await me.context().setOffline(false); await me.getByRole('link', { name: 'Try again' }).click(); await me.locator('.money-now').waitFor();
+    const kept = await me.evaluate(async () => (await Promise.all((await caches.keys()).map(async k => (await (await caches.open(k)).keys()).map(r => new URL(r.url).pathname)))).flat()); assert.ok(kept.length > 3 && !kept.some(p => /^\/(api|admin)/.test(p)), 'nothing private is stored: ' + kept); for (let i = errors.length; i--;) if (/ERR_INTERNET_DISCONNECTED/.test(errors[i])) errors.splice(i, 1);
+  });
   await step('every page renders without errors or sideways scrolling', async () => {
     const check = async (p, paths) => { for (const x of paths) { current = p; await p.goto(base + x); await p.waitForLoadState('networkidle'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow on ' + x); assert.equal(await p.getByText('This did not load').count(), 0, x); assert.ok(await p.locator('.demo-bar').isVisible()); } };
+    await me.setViewportSize({ width: 340, height: 640 });
     const admin = ['', '/customers', '/kyc', '/fraud', '/treasury', '/transactions', '/products', '/products/new', '/categories', '/investments', '/returns', '/reports', '/audit', '/settings', '/admins', '/outbox', '/account'].map(x => '/admin' + x);
     await Promise.all([check(me, ['/', '/activity', '/send', '/add', '/receive', '/withdraw', '/invest', '/portfolio', '/profile', '/finish-profile', '/notifications', '/nope']), check(boss, admin), fin.setViewportSize(phone).then(() => check(fin, admin))]);
   });

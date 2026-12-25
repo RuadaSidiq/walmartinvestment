@@ -4,7 +4,7 @@ import { addDays, isoDay } from './calc.ts';
 const cents = z.number().int().min(0).max(1e13);
 const fee = z.object({ flat: cents, bps: z.number().int().min(0).max(10000), cap: cents });
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a hex colour such as #123B2A');
-const level = z.object({ name: z.string().min(1).max(40), perTx: cents, daily: cents });
+const level = z.object({ name: z.string().min(1).max(40), perTx: cents, daily: cents, sendsPerDay: z.number().int().min(0).max(10_000), withdrawTx: cents, withdrawDaily: cents, maxBalance: cents }); // maxBalance 0 means no maximum
 export const settingsSchema = {
   branding: z.object({ primary: colour, accent: colour, logoId: z.string().uuid().nullable(), tagline: z.string().max(120) }),
   support: z.object({ email: z.string().email(), phone: z.string().max(40), address: z.string().max(200), hours: z.string().max(100) }),
@@ -25,9 +25,9 @@ export const defaults: SettingsMap = {
   support: { email: 'support@crestfield.example', phone: '+000 000 0000', address: 'Demo office', hours: 'Mon to Fri, 8am to 6pm' },
   fees: { transfer_internal: f(0, 0, 0), transfer_momo: f(50, 75, 2000), transfer_bank: f(200, 50, 5000), withdrawal: f(100, 50, 5000), deposit: f(0, 0, 0) },
   levels: [
-    { name: 'Starter', perTx: 50_000, daily: 100_000 },
-    { name: 'Contact verified', perTx: 500_000, daily: 1_000_000 },
-    { name: 'Identity verified', perTx: 100_000_000, daily: 500_000_000 },
+    { name: 'Starter', perTx: 50_000, daily: 100_000, sendsPerDay: 20, withdrawTx: 50_000, withdrawDaily: 100_000, maxBalance: 0 },
+    { name: 'Contact verified', perTx: 500_000, daily: 1_000_000, sendsPerDay: 50, withdrawTx: 500_000, withdrawDaily: 1_000_000, maxBalance: 0 },
+    { name: 'Identity verified', perTx: 100_000_000, daily: 500_000_000, sendsPerDay: 100, withdrawTx: 100_000_000, withdrawDaily: 500_000_000, maxBalance: 0 },
   ],
   kyc: { requiredForInvesting: true, requiredForWithdrawal: true, documentTypes: ['National ID', 'Passport', 'Driver licence'] },
   methods: { transfer_internal: true, transfer_momo: true, transfer_bank: true, withdrawal: true, deposit: true },
@@ -36,13 +36,15 @@ export const defaults: SettingsMap = {
   maintenance: { enabled: false, message: 'We are doing some maintenance. Please check back shortly.' },
   demoClock: { offsetDays: 0 },
 };
+/** Levels saved before a limit existed take its default. */
+const whole = (key: string, v: any) => key === 'levels' ? v.map((l: any, i: number) => ({ ...defaults.levels[i], ...l })) : v;
 export async function getSetting<K extends Key>(key: K, c: Db = pool): Promise<SettingsMap[K]> {
   const r = await one(c, 'SELECT value FROM settings WHERE key=$1', [key]);
-  return (r?.value ?? defaults[key]) as SettingsMap[K];
+  return (r ? whole(key, r.value) : defaults[key]) as SettingsMap[K];
 }
 export async function allSettings(c: Db = pool): Promise<SettingsMap> {
   const out: any = structuredClone(defaults);
-  for (const r of await many(c, 'SELECT key, value FROM settings')) if (r.key in out) out[r.key] = r.value;
+  for (const r of await many(c, 'SELECT key, value FROM settings')) if (r.key in out) out[r.key] = whole(r.key, r.value);
   return out;
 }
 export const putSetting = (c: Db, key: Key, value: unknown, by: string | null) =>

@@ -9,11 +9,12 @@ import { notify, outbox } from './notify.ts';
 import { deliverable } from './email.ts';
 import { walletCode } from './ledger.ts';
 import { BRAND } from './brand.ts';
+import { levelOf, limitsFor } from './limits.ts';
 import { getSetting } from './settings.ts';
 
 export const passwordRule = z.string().min(10, 'Use at least 10 characters').max(128).refine(p => /[a-z]/i.test(p) && /\d/.test(p), 'Use letters and at least one number');
 const pinRule = z.string().regex(/^\d{4}$/, 'The PIN is 4 digits').refine(p => !/^(\d)\1{3}$/.test(p) && !'0123456789'.includes(p) && !'9876543210'.includes(p), 'Choose a PIN that is harder to guess');
-const phoneRule = z.string().transform(s => s.replace(/[\s()-]/g, '')).pipe(z.string().regex(/^\+?\d{9,15}$/, 'Enter a valid phone number'));
+export const phoneRule = z.string().transform(s => s.replace(/[\s()-]/g, '')).pipe(z.string().regex(/^\+?\d{9,15}$/, 'Enter a valid phone number'));
 // Names appear in emails to other people, so nothing that could become a link.
 const nameRule = (label: string) => text(1, 60, label).refine(s => /^[\p{L}\p{M} .'’-]+$/u.test(s) && !/\.[^ ]/.test(s), `${label} can only use letters, spaces, hyphens and apostrophes`);
 /** Staff-side and seed shape. The public form sends one full name. */
@@ -21,7 +22,7 @@ export const newCustomer = z.object({
   firstName: nameRule('First name'), lastName: nameRule('Last name'),
   email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200), password: passwordRule,
 });
-const fullName = text(1, 120, 'Full name').transform((s, x) => {
+export const fullName = text(1, 120, 'Full name').transform((s, x) => {
   const [firstName, ...rest] = s.split(/\s+/), lastName = rest.join(' '), r = newCustomer.pick({ firstName: true, lastName: true }).safeParse({ firstName, lastName });
   if (!lastName) { x.addIssue({ code: 'custom', message: 'Enter your first and last name' }); return z.NEVER; }
   if (!r.success) { x.addIssue({ code: 'custom', message: 'Names can only use letters, spaces, hyphens and apostrophes' }); return z.NEVER; }
@@ -54,9 +55,8 @@ async function useCode(userId: string, purpose: string, code: string) {
 }
 export const safeUser = (u: any) => ({
   id: u.id, email: u.email, phone: u.phone, firstName: u.first_name, lastName: u.last_name, accountNumber: u.account_number, kycStatus: u.kyc_status,
-  emailVerified: !!u.email_verified_at, phoneVerified: !!u.phone_verified_at, hasPin: !!u.pin_hash, totpEnabled: u.totp_enabled, level: levelOf(u),
+  emailVerified: !!u.email_verified_at, phoneVerified: !!u.phone_verified_at, hasPin: !!u.pin_hash, totpEnabled: u.totp_enabled, level: levelOf(u), photo: u.photo, discoverable: u.discoverable, restrictions: u.restrictions,
 });
-export const levelOf = (u: any) => u.kyc_status === 'approved' ? 2 : u.email_verified_at ? 1 : 0;
 
 /** Shared password step for customers and administrators, with lockout. */
 export async function passwordLogin(table: 'users' | 'admin_users', email: string, password: string) {
@@ -159,9 +159,8 @@ p.get('/me', async (req, res) => {
   const prof = await one(pool, 'SELECT date_of_birth, address, city, country FROM customer_profiles WHERE user_id=$1', [req.user.id]);
   const unread = (await one(pool, 'SELECT count(*) n FROM notifications WHERE user_id=$1 AND read_at IS NULL', [req.user.id])).n;
   const kyc = await one(pool, 'SELECT status, reason, document_type, created_at FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [req.user.id]);
-  const lv = levelOf(req.user);
   res.json({ user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, levels: s,
-    limits: { perTx: req.user.per_tx_limit_override ?? s[lv].perTx, daily: req.user.daily_limit_override ?? s[lv].daily } });
+    limits: await limitsFor(req.user) });
 });
 const allLevels = () => getSetting('levels');
 p.patch('/me', async (req, res) => {

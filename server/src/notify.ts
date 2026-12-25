@@ -9,8 +9,8 @@ export const templateDefaults: Record<string, T> = {
   deposit: ['Deposit completed', '{amount} was added to your wallet. Ref {ref}.', true, false],
   deposit_failed: ['Deposit failed', 'Your deposit of {amount} did not go through. Ref {ref}.', true, false],
   withdrawal: ['Withdrawal completed', '{amount} was sent to {to}. Ref {ref}.', true, true],
-  transfer_sent: ['Transfer sent', '{amount} was sent to {to}. Ref {ref}.', true, false],
-  transfer_received: ['Money received', '{from} sent you {amount}. Ref {ref}.', true, true],
+  transfer_sent: ['You sent {amount}', '{amount} was sent to {to}. Your balance is now {balance}. Ref {ref}.', true, false],
+  transfer_received: ['{from} sent you {amount}', '{amount} from {from} is in your wallet. Your balance is now {balance}. Ref {ref}.', true, true],
   transfer_failed: ['Payment failed and refunded', '{amount} to {to} failed. The amount and fee are back in your wallet. Ref {ref}.', true, true],
   funds_received: ['Demo funds received', '{amount} was added to your wallet by the platform team. Ref {ref}.', true, true],
   funds_removed: ['Wallet adjusted', '{amount} was taken from your wallet by the platform team. Reason: {reason}. Ref {ref}.', true, true],
@@ -22,16 +22,18 @@ export const templateDefaults: Record<string, T> = {
   maturity_soon: ['Maturity coming up', '{product} matures on {date}.', true, false],
   payout: ['Payout credited', '{amount} from {product} is in your wallet. Ref {ref}.', true, true],
   payout_failed: ['Payout delayed', 'A payout from {product} could not be completed yet. Our team is reviewing it.', true, false],
+  account_changed: ['Your account was updated', '{event}', true, false],
+  admin_message: ['{title}', '{message}', true, false],
   security: ['Security alert', '{event}. If this was not you, contact support.', true, true],
 };
 // Really emailed when a provider is set. Every other kind stays in the outbox.
-const LIVE = new Set(['welcome', 'transfer_sent', 'transfer_received', 'transfer_failed', 'funds_received']);
+const LIVE = new Set(['welcome', 'transfer_sent', 'transfer_received', 'transfer_failed', 'funds_received', 'admin_message']);
 const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '').replace(/\.\.(?=\s|$)/g, '.'); // "Ama M." at the end of a sentence
 export async function notify(c: Db, userId: string, kind: keyof typeof templateDefaults | string, vars: Record<string, string> = {}, link?: string) {
   const t = await one(c, 'SELECT * FROM notification_templates WHERE kind=$1', [kind]);
   const d = templateDefaults[kind];
   const title = fill(t?.title ?? d[0], vars), body = fill(t?.body ?? d[1], vars);
-  await c.query('INSERT INTO notifications(user_id,kind,title,body,link) VALUES ($1,$2,$3,$4,$5)', [userId, kind, title, body, link ?? null]);
+  await c.query('INSERT INTO notifications(user_id,kind,title,body,link,push_pending) SELECT $1,$2,$3,$4,$5, EXISTS (SELECT 1 FROM push_subscriptions WHERE user_id=$1)', [userId, kind, title, body, link ?? null]);
   const u = await one(c, 'SELECT email, phone, email_verified_at FROM users WHERE id=$1', [userId]);
   if (t?.email ?? d[2]) await outbox(c, 'email', u.email, title, body, { live: LIVE.has(kind) && (kind === 'welcome' || !!u.email_verified_at) });
   if (u.phone && (t?.sms ?? d[3])) await outbox(c, 'sms', u.phone, null, `${title}: ${body}`);
