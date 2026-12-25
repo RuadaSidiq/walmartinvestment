@@ -82,7 +82,7 @@ export const csrf: RequestHandler = (req, _res, next) => {
   if (['GET', 'HEAD'].includes(req.method)) return next();
   if (req.headers['x-requested-with'] !== 'crestfield') throw denied('Request blocked.');
   const o = req.headers.origin;
-  if (o && o !== config.origin && !(!isProd && /^http:\/\/localhost:\d+$/.test(o))) throw denied('Request blocked.');
+  if (o && !config.origins.includes(o) && !(!isProd && /^http:\/\/localhost:\d+$/.test(o))) throw denied('Request blocked.');
   next();
 };
 export async function requirePin(userId: string, pin: string) {

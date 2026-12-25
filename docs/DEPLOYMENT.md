@@ -7,9 +7,9 @@ The chosen address is `bbwallet.site`: a parked domain with no website or mail. 
 `netlify.toml` holds the settings. Netlify's CDN serves the pages and `netlify/server/index.ts` runs the backend on Netlify Server. The `@netlify/database` package makes Netlify create the database. Each production build updates it, and the first one adds the sample data.
 
 1. On Netlify, import this repository and choose the branch to publish.
-2. Add `ENCRYPTION_KEY`, `WEBHOOK_SECRET` and `SEED_ADMIN_PASSWORD`, and for email `RESEND_API_KEY` and `EMAIL_FROM`. Do not set `NODE_ENV`: the build needs the development packages, and the server sets it itself. To use another PostgreSQL database, set `DATABASE_URL`.
+2. Add `APP_ORIGIN`, `ENCRYPTION_KEY`, `WEBHOOK_SECRET` and `SEED_ADMIN_PASSWORD`, and for email `RESEND_API_KEY` and `EMAIL_FROM`. Do not set `NODE_ENV`: the build needs the development packages, and the server sets it itself. To use another PostgreSQL database, set `DATABASE_URL`.
 3. Deploy, then sign in at `/admin`, change the password and turn on two-factor.
-4. Add `bbwallet.site` as the primary domain, set the DNS records Netlify shows, and **deploy again**. The app reads its address when deployed and refuses requests from any other, so the `netlify.app` address stops accepting sign-ins at that point.
+4. Add `bbwallet.site` as the primary domain, set the DNS records Netlify shows, and make sure it is listed in `APP_ORIGIN`. Changing a variable needs a new deploy.
 
 Limits, checked December 2026:
 
@@ -28,7 +28,7 @@ Limits, checked December 2026:
 |---|---|
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | PostgreSQL connection string |
-| `APP_ORIGIN` | Exact public address, for example `https://demo.example.com` |
+| `APP_ORIGIN` | Exact public address, for example `https://demo.example.com`. Several can be listed with commas; the first is used in emails and for passkeys. Sign-ins from any other address are refused |
 | `ENCRYPTION_KEY`, `WEBHOOK_SECRET` | `openssl rand -hex 32` each. Keep them outside the repository |
 | `SEED_ADMIN_PASSWORD` | A strong password, needed only while seeding |
 | `TRUST_PROXY` | Number of reverse proxies in front, usually `1`. Rate limits and audit IPs are wrong without it |
