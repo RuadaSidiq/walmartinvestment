@@ -15,7 +15,7 @@ function secret(name: string) {
 }
 export const config = {
   // Background jobs hold session locks, which Neon's pooled address does not support.
-  databaseUrl: env.DATABASE_URL?.replace(/-pooler(\.[\w.-]+\.neon\.tech)/, '$1') ?? 'postgres://crestfield:crestfield@localhost:5432/crestfield',
+  databaseUrl: (env.DATABASE_URL || env.NETLIFY_DB_URL)?.replace(/-pooler(\.[\w.-]+\.neon\.tech)/, '$1') ?? 'postgres://crestfield:crestfield@localhost:5432/crestfield',
   port: Number(env.PORT ?? 4000),
   origin: env.APP_ORIGIN || env.URL || 'http://localhost:4000',
   encryptionKey: secret('ENCRYPTION_KEY'),

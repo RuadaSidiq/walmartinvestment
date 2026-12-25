@@ -32,7 +32,7 @@ Opening an account asks for full name, email, password and its confirmation. A s
 The ID is drawn by the app, with no upload. The SSN must start with 000, which is never issued: a real one is stopped in the browser, refused by the server, and only the last four digits of the made-up one are kept.
 
 ## Phase 9: Free hosting
-Prepared for Netlify with a Neon database, after paid hosting was ruled out. The app runs unchanged as a Netlify Server; background jobs moved to `jobs.ts` so both entry points share them, and `prepare.ts` updates the database during a build. Tested with Netlify's build and local runtime, and by running the packaged server on its own. Not yet deployed.
+Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged as a Netlify Server; background jobs moved to `jobs.ts` so both entry points share them, and `prepare.ts` updates the database during a build. Tested with Netlify's build and local runtime, and by running the packaged server on its own. The database is Netlify's own, which needs no other account.
 
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The demo label cannot be turned off either.

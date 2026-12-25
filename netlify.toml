@@ -1,4 +1,4 @@
-# Free hosting on Netlify with a free Neon PostgreSQL database. See docs/DEPLOYMENT.md.
+# Free hosting on Netlify with Netlify Database (PostgreSQL). See docs/DEPLOYMENT.md.
 [build]
   command = "npm run build"
   publish = "web/dist"
@@ -8,7 +8,7 @@
 [context.production]
   command = "npm run build && node server/src/prepare.ts"
 [server]
-  region = "fra"
+  region = "cmh" # beside the database: the free plan keeps that in Ohio
   includedFiles = ["web/dist/*.html"]
 # Static files skip the app, so they need the same headers it sends.
 [[headers]]
