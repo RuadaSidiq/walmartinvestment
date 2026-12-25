@@ -27,7 +27,7 @@ export const PERMISSIONS: Record<string, string> = {
   'settings.manage': 'Change system settings and move the demo clock',
   'admins.manage': 'Manage administrators',
   'audit.view': 'View the audit log',
-  'outbox.view': 'Read held demo messages, including reset codes',
+  'outbox.view': 'Read the message outbox, including codes that were not emailed',
 };
 const all = Object.keys(PERMISSIONS), views = all.filter(p => p.endsWith('.view') && p !== 'outbox.view');
 export const ROLES: Record<string, [string, string, string[]]> = {

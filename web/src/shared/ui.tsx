@@ -4,7 +4,7 @@ import type { ApiError, Load } from './api.ts';
 import { api } from './api.ts';
 import { cents, nice, setSymbol } from './format.ts';
 
-export type Config = { brand: string; demoLabel: string; currency: { symbol: string }; branding: { primary: string; accent: string; logoId: string | null; tagline: string }; support: any; kyc: any; maintenance: string | null };
+export type Config = { brand: string; demoLabel: string; currency: { symbol: string }; branding: { primary: string; accent: string; logoId: string | null; tagline: string }; support: any; kyc: any; emailLive: boolean; maintenance: string | null };
 const Ctx = createContext<Config>(null!); export const useConfig = () => useContext(Ctx);
 const ToastCtx = createContext<(m: string) => void>(() => {}); export const useToast = () => useContext(ToastCtx);
 const readable = (hex: string) => { const [r, g, b] = [1, 3, 5].map(i => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b > .3 ? '#14241b' : '#ffffff'; };
@@ -39,8 +39,8 @@ export const PinInput = ({ value, onChange, ...p }: { value: string; onChange: (
   <input className="pin" type="password" inputMode="numeric" autoComplete="one-time-code" data-1p-ignore maxLength={4} placeholder="••••" {...p} value={value} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} />;
 export const Check2 = ({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) => <label className="check"><input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} /><span>{children}</span></label>;
 const TONE: Record<string, [string, any]> = {};
-for (const s of ['completed', 'active', 'paid', 'approved', 'published', 'cleared', 'reconciled']) TONE[s] = ['good', CheckCircle2];
-for (const s of ['pending', 'pending_approval', 'awaiting_approval', 'scheduled', 'due', 'matured', 'paused', 'open', 'draft', 'held_demo']) TONE[s] = ['wait', Clock];
+for (const s of ['completed', 'sent', 'active', 'paid', 'approved', 'published', 'cleared', 'reconciled']) TONE[s] = ['good', CheckCircle2];
+for (const s of ['pending', 'pending_approval', 'awaiting_approval', 'scheduled', 'due', 'matured', 'paused', 'open', 'draft', 'held_demo', 'queued']) TONE[s] = ['wait', Clock];
 for (const s of ['failed', 'rejected', 'suspended', 'disabled', 'confirmed', 'overdue']) TONE[s] = ['bad', XCircle];
 export function Status({ s, label }: { s: string; label?: string }) { const [t, I] = TONE[s] ?? ['mute', CircleSlash]; return <span className={'status ' + t}><I size={13} />{label ?? nice(s)}</span>; }
 export const Notice = ({ tone = 'info', children, action }: { tone?: 'info' | 'warn' | 'bad'; children: ReactNode; action?: ReactNode }) => <div className={'notice ' + tone} role={tone === 'bad' ? 'alert' : undefined}><AlertTriangle size={17} /><div>{children}</div>{action}</div>;

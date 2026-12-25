@@ -482,4 +482,6 @@ r.get('/audit', can('audit.view'), async (req, res) => {
   dateRange(req, w, 'l.created_at');
   res.json(await page(req, `l.*, coalesce(a.name, p.first_name||' '||p.last_name, 'System') who`, 'audit_logs l LEFT JOIN admin_users a ON a.id=l.actor_id LEFT JOIN customer_profiles p ON p.user_id=l.actor_id', w, 'l.id DESC', 40));
 });
-r.get('/outbox', can('outbox.view'), async (req, res) => { const w = new Where(); if (req.query.q) w.add('(recipient ILIKE ? OR body ILIKE ?)', like(req.query.q), like(req.query.q)); res.json(await page(req, '*', 'message_outbox', w, 'id DESC')); });
+// A code on its way to a real inbox is hidden from staff, in search too.
+const OUTBOX_BODY = `(CASE WHEN secret AND status<>'held_demo' THEN 'One-time code, hidden.' ELSE body END)`;
+r.get('/outbox', can('outbox.view'), async (req, res) => { const w = new Where(); if (req.query.q) w.add(`(recipient ILIKE ? OR ${OUTBOX_BODY} ILIKE ?)`, like(req.query.q), like(req.query.q)); res.json(await page(req, `id, channel, recipient, subject, ${OUTBOX_BODY} body, status, error, created_at`, 'message_outbox', w, 'id DESC')); });

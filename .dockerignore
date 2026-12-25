@@ -1,0 +1,8 @@
+node_modules
+.git
+.env*
+.demo-credentials
+backups
+e2e
+web/dist
+deploy/.env

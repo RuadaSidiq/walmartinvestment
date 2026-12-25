@@ -6,6 +6,7 @@ import { AppError, bad, conflict } from './errors.ts';
 import { checkTotp, codeHash, decrypt, encrypt, hashSecret, newTotpSecret, numericCode, refCode, verifySecret } from './crypto.ts';
 import { audit } from './audit.ts';
 import { notify, outbox } from './notify.ts';
+import { deliverable } from './email.ts';
 import { walletCode } from './ledger.ts';
 import { BRAND } from './brand.ts';
 import { getSetting } from './settings.ts';
@@ -13,8 +14,10 @@ import { getSetting } from './settings.ts';
 export const passwordRule = z.string().min(10, 'Use at least 10 characters').max(128).refine(p => /[a-z]/i.test(p) && /\d/.test(p), 'Use letters and at least one number');
 const pinRule = z.string().regex(/^\d{4}$/, 'The PIN is 4 digits').refine(p => !/^(\d)\1{3}$/.test(p) && !'0123456789'.includes(p) && !'9876543210'.includes(p), 'Choose a PIN that is harder to guess');
 const phoneRule = z.string().transform(s => s.replace(/[\s()-]/g, '')).pipe(z.string().regex(/^\+?\d{9,15}$/, 'Enter a valid phone number'));
+// Names appear in emails to other people, so nothing that could become a link.
+const nameRule = (label: string) => text(1, 60, label).refine(s => /^[\p{L}\p{M} .'’-]+$/u.test(s) && !/\.[^ ]/.test(s), `${label} can only use letters, spaces, hyphens and apostrophes`);
 export const newCustomer = z.object({
-  firstName: text(1, 60, 'First name'), lastName: text(1, 60, 'Last name'),
+  firstName: nameRule('First name'), lastName: nameRule('Last name'),
   email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200), phone: phoneRule, password: passwordRule,
 });
 export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer>, demo = false) {
@@ -30,7 +33,7 @@ async function issueCode(c: Tx, user: { id: string; email: string; phone: string
   const code = numericCode();
   await c.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL', [user.id, purpose]);
   await c.query(`INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES ($1,$2,$3,now()+interval '15 minutes')`, [user.id, purpose, codeHash(user.id + purpose + code)]);
-  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone : user.email, 'Your code', `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`);
+  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone : user.email, 'Your code', `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`, { live: purpose !== 'phone', secret: true });
   return code;
 }
 async function useCode(userId: string, purpose: string, code: string) {
@@ -118,6 +121,7 @@ r.post('/logout', async (req, res) => {
 });
 r.post('/password/forgot', limit('forgot', 5, 900), async (req, res) => {
   const { email } = parse(z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email address') }), req.body);
+  hit('forgot:' + email, 4, 3600); // per address too, known or not, so nobody's inbox can be flooded
   const u = await one(pool, 'SELECT * FROM users WHERE email=$1', [email]);
   if (u) await tx(c => issueCode(c, u, 'reset'));
   res.json({ ok: true }); // identical whether or not the account exists
@@ -151,7 +155,7 @@ p.get('/me', async (req, res) => {
 });
 const allLevels = () => getSetting('levels');
 p.patch('/me', async (req, res) => {
-  const d = parse(z.object({ firstName: text(1, 60, 'First name'), lastName: text(1, 60, 'Last name'), dateOfBirth: z.string().regex(/^\d{4}-\d\d-\d\d$/, 'Enter a date').nullable(), address: z.string().max(200).nullable(), city: z.string().max(80).nullable(), country: z.string().max(80).nullable() }), req.body);
+  const d = parse(z.object({ firstName: nameRule('First name'), lastName: nameRule('Last name'), dateOfBirth: z.string().regex(/^\d{4}-\d\d-\d\d$/, 'Enter a date').nullable(), address: z.string().max(200).nullable(), city: z.string().max(80).nullable(), country: z.string().max(80).nullable() }), req.body);
   if (req.user.kyc_status === 'approved' && (d.firstName !== req.user.first_name || d.lastName !== req.user.last_name)) throw conflict('Your name is locked after identity verification. Contact support to change it.');
   await pool.query('UPDATE customer_profiles SET first_name=$2,last_name=$3,date_of_birth=$4,address=$5,city=$6,country=$7 WHERE user_id=$1', [req.user.id, d.firstName, d.lastName, d.dateOfBirth, d.address, d.city, d.country]);
   await audit(pool, actor(req), 'customer.profile_updated');
@@ -160,8 +164,9 @@ p.patch('/me', async (req, res) => {
 p.post('/verify/:what/send', async (req, res) => {
   const what = parse(z.enum(['email', 'phone']), req.params.what);
   hit('verify:' + req.user.id, 6, 900);
-  // No email or SMS provider is connected, so the signed-in owner is shown their own code.
-  res.json({ demoCode: await tx(c => issueCode(c, req.user, what)) });
+  const demoCode = await tx(c => issueCode(c, req.user, what));
+  // Shown on screen only when nothing is really sent; otherwise it would prove nothing.
+  res.json(what === 'email' && deliverable(req.user.email) ? { sent: true } : { demoCode });
 });
 p.post('/verify/:what/confirm', async (req, res) => {
   const what = parse(z.enum(['email', 'phone']), req.params.what);

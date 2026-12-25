@@ -1,4 +1,5 @@
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://crestfield:crestfield@localhost:5432/crestfield_test';
+process.env.RESEND_API_KEY = '';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
@@ -29,11 +30,11 @@ const err = (r: any, status: number, code?: string) => { assert.equal(r.status, 
 let n = 0;
 async function customer(verified = true) {
   const c = new Client() as Client & { id: string; acc: string; email: string }; c.email = `user${++n}@test.example`;
-  ok(await c.post('/register', { firstName: 'User' + n, lastName: 'Tester', email: c.email, phone: '+00000000' + (100 + n), password: PW }));
+  ok(await c.post('/register', { firstName: 'User ' + String.fromCharCode(64 + n), lastName: 'Tester', email: c.email, phone: '+00000000' + (100 + n), password: PW }));
   const u = ok(await c.get('/me')).user; c.id = u.id; c.acc = u.accountNumber;
   ok(await c.post('/security/pin', { pin: PIN, password: PW }));
   if (verified) { for (const w of ['email', 'phone']) { const { demoCode } = ok(await c.post(`/verify/${w}/send`)); ok(await c.post(`/verify/${w}/confirm`, { code: demoCode })); }
-    ok(await c.call('PATCH', '/me', { firstName: 'User' + n, lastName: 'Tester', dateOfBirth: '1990-01-01', address: '1 Test St', city: null, country: 'Testland' }));
+    ok(await c.call('PATCH', '/me', { firstName: 'User ' + String.fromCharCode(64 + n), lastName: 'Tester', dateOfBirth: '1990-01-01', address: '1 Test St', city: null, country: 'Testland' }));
     ok(await c.post('/kyc', { documentType: 'Passport' }));
     const k = (await one(pool, 'SELECT id FROM kyc_records WHERE user_id=$1', [c.id])).id; ok(await A.compliance.post(`/kyc/${k}/decide`, { approve: true })); }
   return c;

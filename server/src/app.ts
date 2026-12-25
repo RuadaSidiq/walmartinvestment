@@ -9,6 +9,7 @@ import { investRoutes, publicProducts } from './invest.ts';
 import { handleWebhook } from './provider.ts';
 import { csrf, limit, onError, uuid } from './http.ts';
 import { AppError, missing } from './errors.ts';
+import { emailLive } from './email.ts';
 import { getSetting } from './settings.ts';
 import { one, pool } from './db.ts';
 import { BRAND, CURRENCY, DEMO_LABEL } from './brand.ts';
@@ -32,7 +33,7 @@ export function createApp() {
   api.use(express.json({ limit: '100kb' }));
   api.get('/config', async (_q, res) => {
     const m = await getSetting('maintenance');
-    res.json({ brand: BRAND, demoLabel: DEMO_LABEL, currency: CURRENCY, branding: await getSetting('branding'), support: await getSetting('support'), kyc: await getSetting('kyc'), maintenance: m.enabled ? m.message : null });
+    res.json({ brand: BRAND, demoLabel: DEMO_LABEL, currency: CURRENCY, branding: await getSetting('branding'), support: await getSetting('support'), kyc: await getSetting('kyc'), maintenance: m.enabled ? m.message : null, emailLive });
   });
   api.get('/media/:id', async (req, res) => {
     const m = await one(pool, 'SELECT mime, data FROM media WHERE id=$1', [uuid(req.params.id)]); if (!m) throw missing();

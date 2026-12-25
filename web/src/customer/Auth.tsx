@@ -27,7 +27,7 @@ export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }
   return <main className="auth"><section className="auth-art"><Link to="/" aria-label="Home"><Logo light /></Link><div className="field-plan"><Art seed="crestfield" filled={.34} cols={7} rows={9} /></div><p>{cfg.branding.tagline} Balances, payments and returns here are simulated.</p></section>
     <section className="auth-form"><div><h1>{T[0]}</h1>
       {mode === 'register' && <Notice tone="warn">This is a demo. Use made-up details, not your real ID or bank information.</Notice>}
-      {mode === 'reset' && <Notice>If that email has an account, a code was created. This demo does not send email, so ask an administrator for the code from the message outbox.</Notice>}
+      {mode === 'reset' && <Notice>{cfg.emailLive ? 'If that email has an account, we have sent it a code. Check spam if it does not arrive.' : 'If that email has an account, a code was created. This demo does not send email, so ask an administrator for the code from the message outbox.'}</Notice>}
       <ErrorNote e={a.error} />
       <Form onSubmit={submit}>
         {mode === 'register' && <div className="two"><Field label="First name" error={fe.firstName}><input autoComplete="given-name" {...bind('firstName')} /></Field><Field label="Last name" error={fe.lastName}><input autoComplete="family-name" {...bind('lastName')} /></Field></div>}

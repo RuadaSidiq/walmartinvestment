@@ -2,7 +2,7 @@
 
 A working **demonstration** of a wallet and investment platform: a mobile-first customer app, a separate admin dashboard, and a ledger-based backend.
 
-**No real money moves.** Payments go to a built-in sandbox, email and SMS are only recorded, and identity documents are generated test files. Every screen, receipt and export says so.
+**No real money moves.** Payments go to a built-in sandbox, SMS is only recorded, email is sent only if you add a Resend key, and identity documents are generated test files. Every screen, receipt and export says so.
 
 ## Run it
 

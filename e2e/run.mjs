@@ -10,7 +10,7 @@ const db = process.env.E2E_DATABASE_URL ?? 'postgres://crestfield:crestfield@loc
 const adminUrl = new URL(db); const name = adminUrl.pathname.slice(1); adminUrl.pathname = '/postgres';
 assert.match(name, /e2e/, 'refusing to reset a database without e2e in its name');
 const c = new pg.Client(adminUrl.href); await c.connect(); await c.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); await c.query(`CREATE DATABASE "${name}"`); await c.end();
-const env = { ...process.env, DATABASE_URL: db, PORT: String(port), APP_ORIGIN: base, DEMO_CREDENTIALS_FILE: cred, SEED_ADMIN_PASSWORD: '' };
+const env = { ...process.env, DATABASE_URL: db, PORT: String(port), APP_ORIGIN: base, DEMO_CREDENTIALS_FILE: cred, SEED_ADMIN_PASSWORD: '', RESEND_API_KEY: '' };
 const seeded = spawnSync('node', ['server/src/seed.ts'], { env, encoding: 'utf8' }); assert.equal(seeded.status, 0, seeded.stderr);
 const text = readFileSync(cred, 'utf8'); rmSync(cred); const adminPw = text.match(/Admin password.*: (.+)/)[1];
 const server = spawn('node', ['server/src/index.ts'], { env, stdio: ['ignore', 'ignore', 'inherit'] });

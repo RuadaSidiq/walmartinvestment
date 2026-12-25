@@ -17,15 +17,29 @@ Nothing has been deployed. This is what a demo server needs.
 | `ENCRYPTION_KEY`, `WEBHOOK_SECRET` | `openssl rand -hex 32` each. Keep them outside the repository |
 | `SEED_ADMIN_PASSWORD` | A strong password, needed only while seeding |
 | `TRUST_PROXY` | Number of reverse proxies in front, usually `1`. Rate limits and audit IPs are wrong without it |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Optional, for real email. Use a sending-only key and an address on a domain verified in Resend |
 
 Losing `ENCRYPTION_KEY` makes stored authenticator secrets unreadable, so back it up separately from the database.
 
-## Steps
+## Steps on a VPS with Docker
 
-1. `npm ci && npm run build`
-2. `npm run seed` once, on an empty database. Migrations run by themselves on every start.
-3. `npm start` under a process manager, behind a proxy that adds HTTPS and compression.
-4. Check `/api/health`, sign in to `/admin`, change the password and turn on two-factor.
+1. Point the domain and its `www` name at the server. Open only ports 22, 80 and 443.
+2. Copy the repository to `/opt/crestfield`.
+3. Create `deploy/.env` (mode 600) with `DOMAIN`, `DB_PASSWORD` (`openssl rand -hex 24`), `ENCRYPTION_KEY`, `WEBHOOK_SECRET`, and optionally `RESEND_API_KEY` and `EMAIL_FROM`.
+4. Start it. Caddy obtains the HTTPS certificate and migrations run by themselves.
+   ```bash
+   docker compose -f deploy/compose.yml up -d --build
+   ```
+5. Once, on the empty database, add the sample data. Logins are printed, so save them.
+   ```bash
+   docker compose -f deploy/compose.yml exec -e SEED_ADMIN_PASSWORD=... -e DEMO_CREDENTIALS_FILE=/dev/stdout app node server/src/seed.ts
+   ```
+6. Check `/api/health`, sign in to `/admin`, change the password and turn on two-factor.
+7. Schedule `deploy/backup.sh` daily.
+
+## Email
+
+With a Resend key set, these are really sent: the welcome email, email verification and password reset codes, and transfer and demo-funds messages. Transfer messages go only to verified addresses. Everything else, and all SMS, stays in the admin outbox. Emailed codes are hidden from staff and erased after sending. Verify the domain in Resend first, or every send is refused; the outbox shows the reason.
 
 Passkeys belong to a domain: changing it means customers add their devices again.
 

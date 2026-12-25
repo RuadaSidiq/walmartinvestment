@@ -1,0 +1,31 @@
+# Run on the server: docker compose -f deploy/compose.yml up -d --build
+# Values come from deploy/.env (never committed). Only Caddy is reachable from outside.
+name: crestfield
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment: { POSTGRES_USER: crestfield, POSTGRES_DB: crestfield, POSTGRES_PASSWORD: "${DB_PASSWORD:?}" }
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U crestfield"], interval: 5s, timeout: 3s, retries: 20 }
+  app:
+    build: ..
+    restart: unless-stopped
+    init: true
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: "postgres://crestfield:${DB_PASSWORD}@db:5432/crestfield"
+      APP_ORIGIN: "https://${DOMAIN:?}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:?}"
+      WEBHOOK_SECRET: "${WEBHOOK_SECRET:?}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      EMAIL_FROM: "${EMAIL_FROM:-}"
+      TRUST_PROXY: "1"
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+volumes: { db: {}, caddy: {} }

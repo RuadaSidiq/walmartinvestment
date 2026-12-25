@@ -18,4 +18,7 @@ export const config = {
   origin: env.APP_ORIGIN ?? 'http://localhost:4000',
   encryptionKey: secret('ENCRYPTION_KEY'),
   webhookSecret: secret('WEBHOOK_SECRET'),
+  resendKey: env.RESEND_API_KEY ?? '',
+  emailFrom: env.EMAIL_FROM ?? '',
 };
+if (config.resendKey && !config.emailFrom) throw new Error('EMAIL_FROM is required when RESEND_API_KEY is set');
