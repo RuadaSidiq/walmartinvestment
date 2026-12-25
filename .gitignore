@@ -3,6 +3,7 @@ dist/
 .env
 *.log
 .demo-credentials
+.sample-logins
 backups/
 e2e/shots/
 .netlify

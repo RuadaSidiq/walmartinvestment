@@ -7,13 +7,13 @@ import { Art, Button, ErrorNote, Field, Form, Logo, Notice, useConfig, useToast,
 type Mode = 'login' | 'register' | 'totp' | 'forgot' | 'reset';
 export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }) {
   const cfg = useConfig(), toast = useToast(), a = useAction(), [mode, setMode] = useState<Mode>(start);
-  const [f, set] = useState({ fullName: '', email: '', phone: '', password: '', confirmPassword: '', code: '' });
+  const [f, set] = useState({ fullName: '', email: '', phone: '', password: '', confirmPassword: '', code: '', teamCode: new URLSearchParams(location.search).get('code') ?? '' });
   const go = (m: Mode) => { a.setError(null); set(x => ({ ...x, code: '', password: '', confirmPassword: '' })); setMode(m); };
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) }), fe = a.error?.fields ?? {};
   const submit = () => a.run(async () => {
     if (mode === 'login') { const r = await api('/login', { body: { email: f.email, password: f.password } }); return r.mfaRequired ? go('totp') : done(); }
     if (mode === 'totp') { await api('/login/totp', { body: { code: f.code } }); return done(); }
-    if (mode === 'register') { await api('/register', { body: f }); toast('Account created'); return done(); }
+    if (mode === 'register') { await api('/register', { body: f }); return done(); }
     if (mode === 'forgot') { await api('/password/forgot', { body: { email: f.email } }); return go('reset'); }
     await api('/password/reset', { body: { email: f.email, code: f.code, password: f.password } }); toast('Password changed. Sign in with the new one.'); go('login');
   });
@@ -35,9 +35,11 @@ export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }
         {(mode === 'totp' || mode === 'reset') && <Field label="6-digit code" error={fe.code}><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...bind('code')} /></Field>}
         {mode !== 'totp' && mode !== 'forgot' && pw}
         {mode === 'register' && <Field label="Confirm password" error={fe.confirmPassword ?? (f.confirmPassword.length >= f.password.length && f.confirmPassword !== f.password ? 'The passwords do not match' : undefined)}><Password autoComplete="new-password" {...bind('confirmPassword')} /></Field>}
+        {mode === 'register' && cfg.teamOnly && <Field label="Team code" error={fe.teamCode} hint="From the person who invited you"><input autoCapitalize="characters" autoComplete="off" spellCheck={false} {...bind('teamCode')} /></Field>}
         <Button type="submit" busy={a.busy} className="full">{T[1]}</Button>
         {mode === 'login' && browserSupportsWebAuthn() && <Button kind="ghost" onClick={passkey} disabled={a.busy} className="full"><Fingerprint size={18} />Use fingerprint or face</Button>}
       </Form>
       <p className="auth-alt">{mode === 'login' ? <><Link className="link" to="/register">Create an account</Link><button className="link" onClick={() => go('forgot')}>Forgot password?</button></> : mode === 'register' ? <Link className="link" to="/login">Back to sign in</Link> : <button className="link" onClick={() => go('login')}>Back to sign in</button>}</p>
+      {cfg.support.email && <p className="auth-help">Need help? <a className="link" href={'mailto:' + cfg.support.email}>{cfg.support.email}</a></p>}
     </div></section></main>;
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
 import { useApi } from '../shared/api.ts';
-import { Avatar, Button, Empty, Field, Loaded, Pager, Rows, Status, Tabs, useConfig, useDebounced } from '../shared/ui.tsx';
+import { Avatar, Button, Empty, Field, Loaded, Pager, Rows, Status, Tabs, useDebounced } from '../shared/ui.tsx';
 import { money, time, TX } from '../shared/format.ts';
 import { TxRow } from './Home.tsx';
 import { useNews } from './App.tsx';
@@ -23,7 +23,7 @@ export function TxDetails({ t }: { t: any }) {
     <a className="btn ghost full" href={`/api/transactions/${t.id}/receipt.pdf`} download><Download size={18} />Download receipt</a></>;
 }
 export function ActivityDetail() {
-  const { id } = useParams(), q = useApi('/transactions/' + id), cfg = useConfig(), pending = q.data?.status === 'pending' && q.data.type !== 'deposit';
+  const { id } = useParams(), q = useApi('/transactions/' + id), pending = q.data?.status === 'pending' && q.data.type !== 'deposit';
   useEffect(() => { if (!pending) return; const t = setInterval(q.reload, 2500); return () => clearInterval(t); }, [pending, q.reload]);
-  return <div className="stack slim"><Link className="link" to="/activity">All activity</Link><section className="card stack"><Loaded q={q}>{t => <><TxDetails t={t} />{t.status === 'pending' && t.type === 'deposit' && <Link className="btn primary full" to={'/add?resume=' + t.id}>Finish this deposit</Link>}{t.person && <Link className="btn primary full" to={'/send?to=' + t.person.id}>{t.direction === 'in' ? 'Send money back' : 'Send again'}</Link>}</>}</Loaded></section>{cfg.notice && <p className="mute sm">{cfg.notice}. This is not proof of payment.</p>}</div>;
+  return <div className="stack slim"><Link className="link" to="/activity">All activity</Link><section className="card stack"><Loaded q={q}>{t => <><TxDetails t={t} />{t.status === 'pending' && t.type === 'deposit' && <Link className="btn primary full" to={'/add?resume=' + t.id}>Finish this deposit</Link>}{t.person && <Link className="btn primary full" to={'/send?to=' + t.person.id}>{t.direction === 'in' ? 'Send money back' : 'Send again'}</Link>}</>}</Loaded></section></div>;
 }

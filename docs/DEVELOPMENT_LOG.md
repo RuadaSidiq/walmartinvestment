@@ -49,6 +49,12 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - **Sample people** no longer appear when sending. Only people who signed up can be found.
 - **Design:** one job per screen, white panels, softer corners. New public page.
 
+## Phase 12: Team launch
+- **Demo mode** replaces the test notice. The app, emails, receipts and reports no longer say demo or test. While it is on, only people with the team code can sign up. A browser check fails if the wording returns.
+- **First steps after sign-up:** get the app, confirm the email, turn on notifications. Each can be skipped.
+- **Notices:** a new email design with the person, the amount and the details; a banner in the app; the sender's picture on phone notifications. All money movements are emailed.
+- **Support:** a page in the app, messages in the admin with answers, and contact details set in Settings. The email sender, footer, and bank names are set there too.
+
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The test notice cannot be turned off either.
 - **Currency:** US dollars, one currency, also set in `brand.ts`.

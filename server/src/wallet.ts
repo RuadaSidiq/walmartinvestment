@@ -7,13 +7,13 @@ import { ACC, balanceOf, insertTx, post, walletCode } from './ledger.ts';
 import { getSetting, type SettingsMap } from './settings.ts';
 import { limitsFor, requireAbility, requireRoom } from './limits.ts';
 import { findPerson } from './people.ts';
-import { INSTITUTIONS, sandbox, sandboxCallback } from './provider.ts';
+import { sandbox, sandboxCallback } from './provider.ts';
 import { audit } from './audit.ts';
 import { notify } from './notify.ts';
 import { fmt } from './money.ts';
 import { sha256 } from './crypto.ts';
 import { receiptPdf } from './pdf.ts';
-import { notice, requireTest } from './mode.ts';
+import { requireTeamOnly } from './access.ts';
 
 type FeeKey = keyof SettingsMap['fees'];
 export async function feeFor(kind: FeeKey, amt: number, c: Db = pool) {
@@ -102,8 +102,8 @@ async function mine(req: Request) {
   return t;
 }
 r.get('/transactions/:id', async (req, res) => res.json(txView(await mine(req), req.user.id)));
-r.get('/transactions/:id/receipt.pdf', async (req, res) => receiptPdf(res, txView(await mine(req), req.user.id), req.user, await notice()));
-r.get('/payment-options', async (_req, res) => res.json({ institutions: INSTITUTIONS, methods: await getSetting('methods'), fees: await getSetting('fees') }));
+r.get('/transactions/:id/receipt.pdf', async (req, res) => receiptPdf(res, txView(await mine(req), req.user.id), req.user));
+r.get('/payment-options', async (_req, res) => res.json({ institutions: await getSetting('institutions'), methods: await getSetting('methods'), fees: await getSetting('fees') }));
 
 r.post('/transfers/resolve', async (req, res) => {
   hit('resolve:' + req.user.id, 30, 600); // stops walking the customer list
@@ -131,8 +131,8 @@ r.post('/transfers', requireProfile, async (req, res) => {
     if (internal) {
       await post(c, t.id, 'Internal transfer', [[w, 'D', d.amount + fee], [walletCode(to.userId!), 'C', d.amount], [ACC.fees, 'C', fee]]);
       await requireRoom(c, to.userId!, `${to.name} cannot receive that much right now.`);
-      await notify(c, req.user.id, 'transfer_sent', { balance: fmt(await balanceOf(c, w)), amount: fmt(d.amount), to: to.name, ref: t.reference }, '/activity/' + t.id);
-      await notify(c, to.userId!, 'transfer_received', { balance: fmt(await balanceOf(c, walletCode(to.userId!))), amount: fmt(d.amount), from: senderName, ref: t.reference }, '/activity/' + t.id);
+      await notify(c, req.user.id, 'transfer_sent', { balance: fmt(await balanceOf(c, w)), amount: fmt(d.amount), to: to.name, ref: t.reference, note: d.note }, '/activity/' + t.id, to.userId!);
+      await notify(c, to.userId!, 'transfer_received', { balance: fmt(await balanceOf(c, walletCode(to.userId!))), amount: fmt(d.amount), from: senderName, ref: t.reference, note: d.note }, '/activity/' + t.id, req.user.id);
     } else await post(c, t.id, 'External payment sent to provider', [[w, 'D', d.amount + fee], [ACC.clearing, 'C', d.amount + fee]]);
     if (d.saveAs) await c.query('INSERT INTO beneficiaries(user_id,method,label,account,institution,account_name) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING', [req.user.id, d.method, d.saveAs, to.account, to.institution, to.name]);
     await flagAll(c, req.user.id, t.id, flags);
@@ -176,13 +176,13 @@ r.post('/deposits', requireProfile, async (req, res) => {
   res.status(201).json(txView(t, req.user.id));
 });
 // Stands in for the provider's own checkout page.
-r.post('/deposits/:id/sandbox', async (req, res) => {
-  await requireTest();
+r.post('/deposits/:id/confirm', async (req, res) => {
+  await requireTeamOnly();
   const { outcome } = parse(z.object({ outcome: z.enum(['success', 'failed']) }), req.body);
   const t = await one(pool, `SELECT * FROM transactions WHERE id=$1 AND user_id=$2 AND type='deposit' AND provider='sandbox'`, [uuid(req.params.id), req.user.id]);
   if (!t) throw missing('Deposit not found.');
   if (t.status !== 'pending') throw conflict('This deposit is already ' + t.status + '.');
-  await sandboxCallback(t, outcome, 'Cancelled at sandbox checkout');
+  await sandboxCallback(t, outcome, 'Cancelled');
   res.json(txView(await one(pool, 'SELECT * FROM transactions WHERE id=$1', [t.id]), req.user.id));
 });
 r.get('/beneficiaries', async (req, res) => res.json({ rows: await many(pool, 'SELECT id, method, label, account, institution, account_name FROM beneficiaries WHERE user_id=$1 ORDER BY label', [req.user.id]) }));

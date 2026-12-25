@@ -10,8 +10,8 @@ export const REPORTS: Record<string, Def> = {
   balances: { title: 'Customer balances', note: 'What the platform owes each customer.', dated: false, total: 'wallet', cols: [['customer', 'Customer'], ['account_number', 'Account'], ['wallet', 'Wallet', 'money'], ['invested', 'Principal invested', 'money'], ['accrued', 'Accrued returns', 'money']],
     sql: `SELECT ${cust} customer, p.account_number, a.balance wallet, coalesce(i.invested,0) invested, coalesce(i.accrued,0) accrued FROM customer_profiles p JOIN wallets w ON w.user_id=p.user_id JOIN ledger_accounts a ON a.id=w.ledger_account_id
       LEFT JOIN (SELECT user_id, sum(principal) invested, sum(accrued_return-paid_return) accrued FROM investments WHERE status IN ('active','matured','pending_approval') GROUP BY 1) i ON i.user_id=p.user_id ORDER BY a.balance DESC` },
-  deposits: txReport('Deposits', 'Sandbox deposits made by customers.', `t.type='deposit'`),
-  withdrawals: txReport('Withdrawals', 'Sandbox withdrawals made by customers.', `t.type='withdrawal'`),
+  deposits: txReport('Deposits', 'Deposits made by customers.', `t.type='deposit'`),
+  withdrawals: txReport('Withdrawals', 'Withdrawals made by customers.', `t.type='withdrawal'`),
   transfers: txReport('Transfers', 'Internal, mobile money and bank transfers.', `t.type LIKE 'transfer%'`),
   treasury: txReport('Treasury movements', 'Funds added, sent or removed by administrators.', `t.type IN ('treasury_credit','treasury_debit','pool_funding','opening','treasury_topup')`),
   investments: { title: 'Investments', note: 'Principal by contract. Projected returns are not guaranteed.', dated: true, total: 'principal', cols: [['created_at', 'Date', 'date'], ['reference', 'Reference'], ['customer', 'Customer'], ['product', 'Product'], ['principal', 'Principal', 'money'], ['projected_return', 'Projected return', 'money'], ['status', 'Status']],

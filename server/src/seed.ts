@@ -1,4 +1,4 @@
-// Demo data. Fails if the database already has administrators, so it can never overwrite anything.
+// Sample data. Fails if the database already has administrators, so it can never overwrite anything.
 import { writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { migrate } from './migrate.ts';
@@ -18,7 +18,7 @@ if (await one(pool, 'SELECT 1 FROM admin_users')) { console.error('Already seede
 const adminPw = process.env.SEED_ADMIN_PASSWORD || (isProd ? '' : randomBytes(9).toString('base64url') + '7a');
 if (adminPw.length < 10) { console.error('Set SEED_ADMIN_PASSWORD (10+ characters).'); process.exit(1); }
 const customerPw = randomBytes(9).toString('base64url') + '7a', pin = '2580';
-const out: string[] = ['Crestfield demo credentials. Local only, never commit.', '', `Admin password (all roles): ${adminPw}`];
+const out: string[] = ['Crestfield sample logins. Local only, never commit.', '', `Admin password (all roles): ${adminPw}`];
 const admins: Record<string, string> = {};
 for (const [role, name] of [['super_admin', 'Super Admin'], ['finance', 'Finance Admin'], ['investment_manager', 'Investment Manager'], ['support', 'Support Agent'], ['compliance', 'Compliance Officer'], ['auditor', 'Auditor']]) {
   const email = `${role.replace('_', '.')}@crestfield.example`;
@@ -42,7 +42,7 @@ const products: Record<string, string> = {};
 for (const d of defs) await tx(async c => { const { productId } = await saveProduct(c, d, admins.investment_manager); await publishProduct(c, productId, false); products[d.name] = productId; });
 await tx(c => saveProduct(c, { ...defs[0], name: 'Steady 24 (draft)', durationValue: 24, rateBps: 1300 }, admins.investment_manager));
 
-// Append-only triggers are lifted for this one statement so demo history can carry past dates.
+// Append-only triggers are lifted for this one statement so sample history can carry past dates.
 async function backdate(c: Tx, days: number, sinceJournal: number) {
   await c.query(`UPDATE ledger_journals SET created_at=now()-make_interval(days=>$1) WHERE id>$2`, [days, sinceJournal]);
 }
@@ -54,9 +54,9 @@ const users: any[] = [];
 for (const [i, [firstName, lastName, level]] of people.entries()) {
   const joined = 28 - i * 3;
   users.push(await tx(async c => {
-    const u = await createCustomer(c, { firstName, lastName, email: `${firstName.toLowerCase()}@demo.crestfield.example`, phone: `+0005550${100 + i}`, password: customerPw }, true);
+    const u = await createCustomer(c, { firstName, lastName, email: `${firstName.toLowerCase()}@crestfield.example`, phone: `+0005550${100 + i}`, password: customerPw }, true);
     await c.query(`UPDATE users SET pin_hash=$2, created_at=now()-make_interval(days=>$3), email_verified_at=CASE WHEN $4>0 THEN now() END, phone_verified_at=CASE WHEN $4>0 THEN now() END WHERE id=$1`, [u.id, await hashSecret(pin), joined, level]);
-    await c.query(`UPDATE customer_profiles SET photo=$3, date_of_birth=CASE WHEN $2='none' THEN NULL ELSE date '1990-01-01' END, address=CASE WHEN $2='none' THEN NULL ELSE '1 Demo Street, Demo City' END, country=CASE WHEN $2='none' THEN NULL ELSE 'Demoland' END, kyc_status=$2 WHERE user_id=$1`, [u.id, level === 2 ? 'approved' : level === 1 ? 'pending' : 'none', `/people/${firstName.toLowerCase()}.svg`]);
+    await c.query(`UPDATE customer_profiles SET photo=$3, date_of_birth=CASE WHEN $2='none' THEN NULL ELSE date '1990-01-01' END, address=CASE WHEN $2='none' THEN NULL ELSE '12 Palm Street, Accra' END, country=CASE WHEN $2='none' THEN NULL ELSE 'Ghana' END, kyc_status=$2 WHERE user_id=$1`, [u.id, level === 2 ? 'approved' : level === 1 ? 'pending' : 'none', `/people/${firstName.toLowerCase()}.svg`]);
     if (level) await c.query(`INSERT INTO kyc_records(user_id,document_type,document_number_enc,status,reviewed_by,reviewed_at,test_ssn_last4) VALUES ($1,'National ID',$2,$3,$4,$5,'1234')`, [u.id, encrypt('TEST-' + refCode(8)), level === 2 ? 'approved' : 'pending', level === 2 ? admins.compliance : null, level === 2 ? new Date() : null]);
     return { ...u, first_name: firstName, last_name: lastName, joined, level };
   }));
@@ -68,7 +68,7 @@ function money(days: number, fn: (c: Tx) => Promise<any>) {
 }
 for (const [i, u] of users.entries()) if (u.level) {
   const w = walletCode(u.id);
-  money(u.joined - 1, async c => { const amt = (i + 3) * 400_000; const t = await insertTx(c, { type: 'treasury_credit', kind: 'ADJ', status: 'completed', userId: u.id, amount: amt, admin: admins.finance, description: 'Demo funds from the platform', metadata: { note: 'Demo starting funds' } }); await post(c, t.id, 'Demo funds sent', [[ACC.treasury, 'D', amt], [w, 'C', amt]]); return t; });
+  money(u.joined - 1, async c => { const amt = (i + 3) * 400_000; const t = await insertTx(c, { type: 'treasury_credit', kind: 'ADJ', status: 'completed', userId: u.id, amount: amt, admin: admins.finance, description: 'Funds from the platform', metadata: { note: 'Starting funds' } }); await post(c, t.id, 'Funds sent', [[ACC.treasury, 'D', amt], [w, 'C', amt]]); return t; });
   for (let k = u.joined - 2; k > 0; k -= 4) money(k, async c => { const amt = 15_000 + ((k * 7919 + i * 104729) % 90) * 1000; const t = await insertTx(c, { type: 'deposit', kind: 'DEP', status: 'completed', userId: u.id, amount: amt, description: 'Mobile money deposit', provider: 'sandbox' });
     await post(c, t.id, 'Deposit settled', [[ACC.cash, 'D', amt], [w, 'C', amt]]);
     await c.query('INSERT INTO payment_events(id,provider,payload) VALUES ($1,$2,$3)', ['evt_' + refCode(16), 'sandbox', JSON.stringify({ providerRef: t.provider_ref, status: 'success', amount: amt })]); return t; });
@@ -86,15 +86,15 @@ invest(users[1], 'Monthly Income Plan', 600_000, 24); invest(users[1], 'Harvest 
 invest(users[2], 'Market Traders Fund', 300_000, 18); invest(users[2], 'Courtyard Homes', 400_000, 2);
 invest(users[3], 'Steady 12', 800_000, 15); invest(users[4], 'Harvest Season Note', 700_000, 8);
 for (const [name, amt] of [['Steady 12', 25_000_000], ['Monthly Income Plan', 25_000_000], ['Harvest Season Note', 5_000_000]] as const) money(20, async c => {
-  const t = await insertTx(c, { type: 'pool_funding', kind: 'FND', status: 'completed', amount: amt, admin: admins.finance, description: 'Returns funding', metadata: { productId: products[name], note: 'Demo opening performance record' } });
+  const t = await insertTx(c, { type: 'pool_funding', kind: 'FND', status: 'completed', amount: amt, admin: admins.finance, description: 'Returns funding', metadata: { productId: products[name], note: 'Opening performance record' } });
   await post(c, t.id, 'Returns funded', [[ACC.treasury, 'D', amt], [poolCode(products[name]), 'C', amt]]); return t; });
 for (const [, run] of queue.sort((a, b) => b[0] - a[0])) await run();
-await pool.query(`UPDATE ledger_journals SET created_at=now()-interval '30 days' WHERE description='Opening treasury (test money)'`);
+await pool.query(`UPDATE ledger_journals SET created_at=now()-interval '30 days' WHERE description='Opening treasury'`);
 await pool.query(`UPDATE transactions SET created_at=now()-interval '30 days', completed_at=now()-interval '30 days' WHERE type='opening'`);
 await pool.query('UPDATE kyc_records k SET created_at=u.created_at FROM users u WHERE u.id=k.user_id');
 await pool.query('ALTER TABLE ledger_journals ENABLE TRIGGER journals_ro');
 await runReturns();
 out.push('', `Customer password: ${customerPw}`, `Customer PIN: ${pin}`, ...users.map(u => `  ${u.email}`));
-writeFileSync(process.env.DEMO_CREDENTIALS_FILE || '.demo-credentials', out.join('\n') + '\n', { mode: 0o600 });
-console.log(out.join('\n') + '\n\nSaved to .demo-credentials');
+writeFileSync(process.env.CREDENTIALS_FILE || '.sample-logins', out.join('\n') + '\n', { mode: 0o600 });
+console.log(out.join('\n') + '\n\nSaved to .sample-logins');
 await pool.end();

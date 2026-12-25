@@ -7,7 +7,7 @@ import { useAdmin } from './App.tsx';
 import { Facts } from './kit.tsx';
 export function Overview() {
   const q = useApi('/admin/overview'), { can } = useAdmin();
-  return <Loaded q={q}>{d => { const tasks = [[d.tasks.kyc, 'people to approve', '/kyc', 'kyc.review'], [d.tasks.approvals, 'treasury requests to approve', '/treasury', 'treasury.view'], [d.tasks.investments, 'investment applications', '/investments', 'investments.view'], [d.tasks.payouts, 'payouts to work through', '/returns', 'returns.view'], [d.tasks.fraud, 'fraud flags open', '/fraud', 'transactions.view']].filter(t => t[0] && can(t[3])) as [number, string, string][];
+  return <Loaded q={q}>{d => { const tasks = [[d.tasks.kyc, 'people to approve', '/kyc', 'kyc.review'], [d.tasks.support, 'support messages to answer', '/support', 'support.answer'], [d.tasks.approvals, 'treasury requests to approve', '/treasury', 'treasury.view'], [d.tasks.investments, 'investment applications', '/investments', 'investments.view'], [d.tasks.payouts, 'payouts to work through', '/returns', 'returns.view'], [d.tasks.fraud, 'fraud flags open', '/fraud', 'transactions.view']].filter(t => t[0] && can(t[3])) as [number, string, string][];
     return <div className="ov">
       <section className="ov-lead"><div><h1>Treasury</h1><strong className="num">{money(d.treasury)}</strong><p>Available to send. {money(d.sent)} sent to customers so far.</p></div>{can('treasury.send') && <Link className="btn accent" to="/treasury">Send funds</Link>}</section>
       <section className="ov-tasks"><h2>Waiting for someone</h2>{tasks.length ? <ul>{tasks.map(([n, l, to]) => <li key={to}><Link to={to}><b className="num">{n}</b>{l}</Link></li>)}</ul> : <p className="mute">Nothing is waiting.</p>}</section>

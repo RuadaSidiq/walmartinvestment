@@ -8,7 +8,7 @@ if (!process.env.DATABASE_URL && !process.env.NETLIFY_DB_URL) throw new Error('N
 await migrate(); await baseline();
 if (!await one(pool, 'SELECT 1 FROM admin_users LIMIT 1')) {
   // Output stays hidden, because build logs may be public.
-  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./seed.ts', import.meta.url))], { env: { ...process.env, DEMO_CREDENTIALS_FILE: '/tmp/demo-credentials' }, stdio: ['ignore', 'ignore', 'inherit'] });
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./seed.ts', import.meta.url))], { env: { ...process.env, CREDENTIALS_FILE: '/tmp/sample-logins' }, stdio: ['ignore', 'ignore', 'inherit'] });
   if (r.status !== 0) throw new Error('Adding the sample data failed');
   console.log('Sample data added');
 }

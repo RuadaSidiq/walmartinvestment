@@ -6,7 +6,6 @@ import { many, one, pool, type Db } from './db.ts';
 import { customerAuth, hit, parse } from './http.ts';
 import { decrypt, encrypt } from './crypto.ts';
 import { config } from './config.ts';
-import { notice } from './mode.ts';
 async function keys() {
   const get = () => one(pool, 'SELECT * FROM push_keys');
   let k = await get();
@@ -31,15 +30,15 @@ pushRoutes.post('/push/subscribe', async (req, res) => {
 pushRoutes.post('/push/unsubscribe', async (req, res) => { const d = parse(z.object({ endpoint: z.string().max(1000) }), req.body); await pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1 AND user_id=$2', [d.endpoint, req.user.id]); res.json({ ok: true }); });
 type Send = (s: { endpoint: string; keys: { p256dh: string; auth: string } }, body: string) => Promise<unknown>;
 async function sender(): Promise<Send> {
-  const vapidDetails = { subject: config.origin.startsWith('https:') ? config.origin : 'mailto:support@crestfield.example', ...await keys() };
+  const vapidDetails = { subject: config.origin.startsWith('https:') ? config.origin : 'mailto:push@crestfield.example', ...await keys() };
   return (s, body) => webpush.sendNotification(s, body, { vapidDetails, TTL: 86400, urgency: 'high', timeout: 10_000 });
 }
 /** Sends what is waiting. One try each: the notification is always in the app as well. */
 export async function deliverPush(send?: Send) {
-  const { rows } = await pool.query(`UPDATE notifications SET push_pending=false WHERE id IN (SELECT id FROM notifications WHERE push_pending ORDER BY id LIMIT 50) RETURNING id, user_id, title, body, link`);
+  const { rows } = await pool.query(`UPDATE notifications SET push_pending=false WHERE id IN (SELECT id FROM notifications WHERE push_pending ORDER BY id LIMIT 50) RETURNING id, user_id, kind, title, body, link, meta, (SELECT photo FROM customer_profiles p WHERE p.user_id=(notifications.meta->>'personId')::uuid) photo`);
   if (!rows.length) return;
-  send ??= await sender(); const line = await notice();
+  send ??= await sender();
   await Promise.all(rows.map(async n => { for (const s of await many(pool as Db, 'SELECT * FROM push_subscriptions WHERE user_id=$1', [n.user_id]))
-    await send!({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify({ id: n.id, title: n.title, body: line ? `${n.body}\n${line}` : n.body, link: n.link ?? '/notifications' }))
+    await send!({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify({ id: n.id, title: n.title, body: n.meta.note ? `“${n.meta.note}”\n${n.body}` : n.body, link: n.link ?? '/notifications', photo: n.photo?.startsWith('/api/media/') ? n.photo : undefined, money: !!n.meta.amount }))
       .catch(async e => { if ([404, 410].includes(e?.statusCode)) await pool.query('DELETE FROM push_subscriptions WHERE id=$1', [s.id]); else console.error('push', e?.statusCode ?? e?.code ?? 'failed'); }); }));
 }

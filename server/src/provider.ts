@@ -5,9 +5,10 @@ import { AppError, bad } from './errors.ts';
 import { sign, verifySignature, refCode } from './crypto.ts';
 import { ACC, post, walletCode, balanceOf } from './ledger.ts';
 import { notify } from './notify.ts';
+import { getSetting } from './settings.ts';
 import { audit, SYSTEM } from './audit.ts';
 import { fmt } from './money.ts';
-/** What is really connected. Set one to true only in the change that adds its adapter: test mode cannot be turned off before. */
+/** What is really connected. Set one to true only in the change that adds its adapter: sign-up cannot open to the public before. */
 export const LIVE: { payments: boolean; identity: boolean } = { payments: false, identity: false };
 export interface PaymentProvider {
   name: string;
@@ -15,17 +16,13 @@ export interface PaymentProvider {
   /** Outcome the provider will report for an outgoing payment. */
   outcome(tx: any): 'success' | 'failed';
 }
-export const INSTITUTIONS = {
-  momo: ['Sandbox Mobile Money', 'Sandbox Cash Wallet'],
-  bank: ['Sandbox National Bank', 'Sandbox Community Bank', 'Sandbox Trust Bank'],
-};
 export const sandbox: PaymentProvider = {
   name: 'sandbox',
   async lookup(method, account, institution) {
-    if (!INSTITUTIONS[method].includes(institution)) throw bad('Choose a provider from the list.');
+    if (!(await getSetting('institutions'))[method].includes(institution)) throw bad('Choose a provider from the list.');
     if (method === 'momo' ? !/^\+?\d{9,15}$/.test(account) : !/^\d{8,17}$/.test(account)) throw bad(method === 'momo' ? 'Enter a valid mobile money number.' : 'Enter a valid account number (8 to 17 digits).');
     if (account.endsWith('9999')) throw new AppError(404, 'no_recipient', 'No account was found for those details.');
-    return { name: `Sandbox recipient ${account.slice(-4)}` };
+    return { name: `Account ending ${account.slice(-4)}` };
   },
   outcome: t => String(t.metadata?.account ?? '').endsWith('0000') ? 'failed' : 'success',
 };
@@ -62,5 +59,5 @@ export async function sandboxCallback(t: any, status: 'success' | 'failed', reas
 }
 export async function settlePending(minAgeSeconds = 3) {
   const { rows } = await pool.query(`SELECT * FROM transactions WHERE status='pending' AND provider='sandbox' AND type<>'deposit' AND created_at < now()-make_interval(secs=>$1) LIMIT 100`, [minAgeSeconds]);
-  for (const t of rows) await sandboxCallback(t, sandbox.outcome(t), 'Recipient account rejected the payment (sandbox)').catch(e => console.error('settle', t.reference, e));
+  for (const t of rows) await sandboxCallback(t, sandbox.outcome(t), 'Recipient account rejected the payment').catch(e => console.error('settle', t.reference, e));
 }

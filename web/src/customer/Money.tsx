@@ -34,7 +34,7 @@ export function Payment({ withdraw, method: fixed = null, leave }: { withdraw?: 
   const getQuote = () => { const c = cents(amt); if (c) a.run(async () => { setQuote(await api('/fees/quote', { body: { kind, amount: c } })); setKey(newKey()); setPin(''); setStep(3); }); };
   const pay = (confirmDuplicate = false) => a.run(async () => { const b = { method, account: to.account, institution: to.institution, amount: quote.amount, pin, confirmDuplicate }; setRes(await api(withdraw ? '/withdrawals' : '/transfers', { key, body: withdraw ? b : { ...b, note, saveAs: save ? label || to.name : '' } })); refresh(); });
   if (notReady(me.user)) return <Flow title={noun}><NeedProfile next={withdraw ? '/withdraw' : '/send'} /></Flow>;
-  if (me.user.restrictions.includes(withdraw ? 'withdraw' : 'send')) return <Flow title={noun}><Notice tone="warn">{withdraw ? 'Withdrawals are' : 'Sending is'} turned off on your account. Contact support.</Notice></Flow>;
+  if (me.user.restrictions.includes(withdraw ? 'withdraw' : 'send')) return <Flow title={noun}><Notice tone="warn">{withdraw ? 'Withdrawals are' : 'Sending is'} turned off on your account. <Link className="link" to="/support">Contact support</Link></Notice></Flow>;
   const limit = withdraw ? me.limits.withdrawTx : me.limits.perTx, daily = withdraw ? me.limits.withdrawDaily : me.limits.daily;
   return <Flow title={fixed ? M[fixed][0] : noun} step={step} of={3} back={step > 1 ? () => { a.setError(null); setStep(step - 1); } : leave}>{!me.user.hasPin && <NeedPin />}<Loaded q={opt}>{o => <>
     {step === 1 && <>{!fixed && <div className="methods">{(Object.keys(M) as Method[]).map(m => { const [l, s] = M[m], off = !o.methods[withdraw ? 'withdrawal' : 'transfer_' + m]; return <button type="button" key={m} disabled={off} aria-pressed={method === m} onClick={() => { setMethod(m); setInst(o.institutions[m]?.[0] ?? ''); setAccount(''); a.setError(null); }}><b>{l}</b><small>{off ? 'Unavailable' : s}</small></button>; })}</div>}
@@ -52,14 +52,14 @@ export function Payment({ withdraw, method: fixed = null, leave }: { withdraw?: 
 }
 export const Withdraw = () => <Payment key="w" withdraw />;
 export function AddMoney() {
-  const cfg = useConfig(), { me, refresh } = useMe(), [sp] = useSearchParams(), nav = useNavigate(), a = useAction(), resume = useApi(sp.get('resume') ? '/transactions/' + sp.get('resume') : null);
+  const { me, refresh } = useMe(), [sp] = useSearchParams(), nav = useNavigate(), a = useAction(), resume = useApi(sp.get('resume') ? '/transactions/' + sp.get('resume') : null);
   const [method, setMethod] = useState('momo'), [amt, setAmt] = useState(''), [key, setKey] = useState(newKey), [made, setMade] = useState<any>(null), t = made ?? resume.data;
   if (resume.loading && !t) return <div className="center-page"><Spinner /></div>;
   if (t && t.status !== 'pending') return <Flow title={t.status === 'completed' ? 'Money added' : 'Deposit cancelled'}><TxDetails t={t} /><Link className="btn primary full" to="/">Home</Link></Flow>;
-  const finish = (outcome: string) => a.run(async () => { setMade(await api(`/deposits/${t.id}/sandbox`, { body: { outcome } })); refresh(); });
-  if (t) return <Flow title="Confirm" step={2} of={2}>{cfg.notice && <Notice>No card or bank account is charged yet.</Notice>}<Rows items={[['Amount', money(t.amount)], ['Reference', t.reference]]} /><ErrorNote e={a.error} /><Button busy={a.busy} onClick={() => finish('success')}>Add {money(t.amount)}</Button><Button kind="ghost" disabled={a.busy} onClick={() => finish('failed')}>Cancel</Button></Flow>;
+  const finish = (outcome: string) => a.run(async () => { setMade(await api(`/deposits/${t.id}/confirm`, { body: { outcome } })); refresh(); });
+  if (t) return <Flow title="Confirm" step={2} of={2}><Rows items={[['Amount', money(t.amount)], ['Reference', t.reference]]} /><ErrorNote e={a.error} /><Button busy={a.busy} onClick={() => finish('success')}>Add {money(t.amount)}</Button><Button kind="ghost" disabled={a.busy} onClick={() => finish('failed')}>Cancel</Button></Flow>;
   if (notReady(me.user)) return <Flow title="Add money"><NeedProfile next="/add" /></Flow>;
-  if (me.user.restrictions.includes('deposit')) return <Flow title="Add money"><Notice tone="warn">Adding money is turned off on your account. Contact support.</Notice></Flow>;
+  if (me.user.restrictions.includes('deposit')) return <Flow title="Add money"><Notice tone="warn">Adding money is turned off on your account. <Link className="link" to="/support">Contact support</Link></Notice></Flow>;
   return <Flow title="Add money" step={1} of={2} back={() => nav('/')}><Form onSubmit={() => a.run(async () => setMade(await api('/deposits', { key, body: { method, amount: cents(amt) } })))}>
     <Field label="Amount" error={a.error?.fields.amount ?? amountError(amt)}><AmountPad autoFocus value={amt} onChange={v => { setAmt(v); setKey(newKey()); }} /></Field><Field label="Pay with"><select value={method} onChange={e => { setMethod(e.target.value); setKey(newKey()); }}><option value="momo">Mobile money</option><option value="bank">Bank account</option></select></Field>
     <ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={!cents(amt)}>Continue</Button></Form></Flow>;

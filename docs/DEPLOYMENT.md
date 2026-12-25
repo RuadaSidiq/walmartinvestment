@@ -1,6 +1,6 @@
 # Deployment preparation
 
-The chosen address is `bbwallet.site`: a parked domain with no website or mail. The demo is hosted free on Netlify with Netlify Database (PostgreSQL). A VPS setup is kept below as an alternative.
+The chosen address is `bbwallet.site`: a parked domain with no website or mail. It is hosted free on Netlify with Netlify Database (PostgreSQL). A VPS setup is kept below as an alternative.
 
 ## Free hosting: Netlify
 
@@ -28,7 +28,7 @@ Limits, checked December 2026:
 |---|---|
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | PostgreSQL connection string |
-| `APP_ORIGIN` | Exact public address, for example `https://demo.example.com`. Several can be listed with commas; the first is used in emails and for passkeys. Sign-ins from any other address are refused |
+| `APP_ORIGIN` | Exact public address, for example `https://app.example.com`. Several can be listed with commas; the first is used in emails and for passkeys. Sign-ins from any other address are refused |
 | `ENCRYPTION_KEY`, `WEBHOOK_SECRET` | `openssl rand -hex 32` each. Keep them outside the repository |
 | `SEED_ADMIN_PASSWORD` | A strong password, needed only while seeding |
 | `TRUST_PROXY` | Number of reverse proxies in front, usually `1`. Rate limits and audit IPs are wrong without it |
@@ -47,14 +47,14 @@ Losing `ENCRYPTION_KEY` makes stored authenticator secrets unreadable, so back i
    ```
 5. Once, on the empty database, add the sample data. Logins are printed, so save them.
    ```bash
-   docker compose -f deploy/compose.yml exec -e SEED_ADMIN_PASSWORD=... -e DEMO_CREDENTIALS_FILE=/dev/stdout app node server/src/seed.ts
+   docker compose -f deploy/compose.yml exec -e SEED_ADMIN_PASSWORD=... -e CREDENTIALS_FILE=/dev/stdout app node server/src/seed.ts
    ```
 6. Check `/api/health`, sign in to `/admin`, change the password and turn on two-factor.
 7. Schedule `deploy/backup.sh` daily.
 
 ## Email
 
-With a Resend key set, these are really sent: the welcome email, email verification and password reset codes, and approval, transfer and funds messages. Transfer messages go only to verified addresses. Everything else, and all SMS, stays in the admin outbox. Emailed codes are hidden from staff and erased after sending. Verify the domain in Resend first, or every send is refused; the outbox shows the reason.
+With a Resend key set, every notice is emailed except new products, to addresses the customer has confirmed (the welcome email and codes go out before that). Support messages go to the support address. `SUPPORT_EMAIL` sets that address until one is saved in Settings. Text messages stay in the admin outbox.
 
 Passkeys belong to a domain: changing it means customers add their devices again.
 
@@ -73,6 +73,6 @@ Back up at least daily, copy dumps off the server, and rehearse a restore monthl
 
 ## Before any real money
 
-**To go live**, a developer adds a payment adapter and an identity provider in `server/src/provider.ts` and marks each in `LIVE`, on a new empty database without the opening treasury in `baseline.ts`. Then a Super Administrator sets the support email and turns test mode off in Settings. Every notice, on screens, emails, receipts and exports, goes with it.
+**To go live**, a developer adds a payment adapter and an identity provider in `server/src/provider.ts` and marks each in `LIVE`, on a new empty database without the opening treasury in `baseline.ts`. Then a Super Administrator turns demo mode off in Settings, which opens sign-up to everyone. No wording has to change.
 
 The platform must not take real payments or investments as it stands. First: the regulatory authorisations for payments and for offering investments in each country, provider and custody agreements, real identity and sanctions checks, legal review of product terms, an independent security test, shared rate limiting, monitoring and on-call cover, and tested disaster recovery.

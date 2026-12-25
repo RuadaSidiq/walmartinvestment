@@ -16,7 +16,7 @@ function secret(name: string) {
 // Public addresses, comma separated. The first is used in emails and for passkeys.
 const origins = (env.APP_ORIGIN || (isProd ? '' : 'http://localhost:4000')).split(',').map(s => s.trim()).filter(Boolean);
 if (!origins.length) throw new Error('APP_ORIGIN is required in production');
-for (const o of origins) if (new URL(o).origin !== o) throw new Error(`APP_ORIGIN must hold plain addresses such as https://demo.example.com, not ${o}`);
+for (const o of origins) if (new URL(o).origin !== o) throw new Error(`APP_ORIGIN must hold plain addresses such as https://app.example.com, not ${o}`);
 export const config = {
   // Background jobs hold session locks, which Neon's pooled address does not support.
   databaseUrl: (env.DATABASE_URL || env.NETLIFY_DB_URL)?.replace(/-pooler(\.[\w.-]+\.neon\.tech)/, '$1') ?? 'postgres://crestfield:crestfield@localhost:5432/crestfield',
@@ -26,5 +26,6 @@ export const config = {
   webhookSecret: secret('WEBHOOK_SECRET'),
   resendKey: env.RESEND_API_KEY ?? '',
   emailFrom: env.EMAIL_FROM ?? '',
+  supportEmail: env.SUPPORT_EMAIL ?? '', // until one is saved in Settings
 };
 if (config.resendKey && !config.emailFrom) throw new Error('EMAIL_FROM is required when RESEND_API_KEY is set');

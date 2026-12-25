@@ -14,7 +14,7 @@ import { AppError, missing } from './errors.ts';
 import { emailLive } from './email.ts';
 import { getSetting } from './settings.ts';
 import { one, pool } from './db.ts';
-import { notice } from './mode.ts';
+import { teamOnly } from './access.ts';
 import { BRAND, CURRENCY } from './brand.ts';
 import { isProd } from './config.ts';
 
@@ -30,13 +30,13 @@ export function createApp() {
   const api = Router();
   api.use((_q, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   // Providers authenticate with a signature over the raw body, so this sits before JSON parsing and CSRF.
-  api.post('/webhooks/sandbox', express.text({ type: '*/*', limit: '64kb' }), async (req, res) => { res.json(await handleWebhook(String(req.body), String(req.headers['x-timestamp'] ?? ''), String(req.headers['x-signature'] ?? ''))); });
+  api.post('/webhooks/payments', express.text({ type: '*/*', limit: '64kb' }), async (req, res) => { res.json(await handleWebhook(String(req.body), String(req.headers['x-timestamp'] ?? ''), String(req.headers['x-signature'] ?? ''))); });
   api.use(csrf, limit('api', 600, 60));
   api.use('/admin/media', express.json({ limit: '4mb' }));
   api.use(express.json({ limit: '100kb' }));
   api.get('/config', async (_q, res) => {
     const m = await getSetting('maintenance');
-    res.json({ brand: BRAND, notice: await notice(), currency: CURRENCY, branding: await getSetting('branding'), support: await getSetting('support'), maintenance: m.enabled ? m.message : null, emailLive });
+    res.json({ brand: BRAND, teamOnly: await teamOnly(), currency: CURRENCY, branding: await getSetting('branding'), support: await getSetting('support'), maintenance: m.enabled ? m.message : null, emailLive });
   });
   api.get('/media/:id', async (req, res) => {
     const m = await one(pool, 'SELECT mime, data FROM media WHERE id=$1', [uuid(req.params.id)]); if (!m) throw missing();

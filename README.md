@@ -1,6 +1,6 @@
 # Crestfield
 
-In **test mode**: no real money moves. A working build of a wallet and investment platform: a mobile-first customer app, a separate admin dashboard, and a ledger-based backend.
+A working build of a wallet and investment platform: a mobile-first customer app, a separate admin dashboard, and a ledger-based backend.
 
 **No real money moves.** Payments go to a built-in sandbox, SMS is only recorded, email is sent only if you add a Resend key, and identity documents are generated test files. Every screen, receipt and export says so.
 
@@ -20,7 +20,7 @@ npm run seed && npm run build && npm start
 
 - Customer app: http://localhost:4000
 - Admin dashboard: http://localhost:4000/admin
-- Logins: written to `.demo-credentials` by the seed (git-ignored, new passwords each time)
+- Logins: written to `.sample-logins` by the seed (git-ignored, new passwords each time)
 
 To develop, run `npm run dev:api` and `npm run dev:web` in two terminals.
 
@@ -30,7 +30,7 @@ To develop, run `npm run dev:api` and `npm run dev:web` in two terminals.
 2. In the admin dashboard, open **All customers**, choose the new person and **Send funds**. The treasury starts at $50 billion.
 3. As the customer: finish the profile, verify email and create a PIN. Approve them under **Approve people**.
 4. Send money, then invest in a product.
-5. In **Returns and payouts**, use **Move test date** to reach maturity, then approve, fund and release the payout.
+5. In **Returns and payouts**, use **Move date forward** to reach maturity, then approve, fund and release the payout.
 
 ## Checks
 

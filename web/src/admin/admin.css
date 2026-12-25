@@ -33,3 +33,6 @@ input:not([type=checkbox]):not([type=file]):not(.big input),select{min-height:42
 .ov-lead,.treasury{border-radius:18px}.preview{border-radius:16px;overflow:hidden}.mode{display:grid;gap:28px;max-width:640px}.mode .panel{padding:20px}.mode h2{font-size:18px}
 .switch{width:58px;height:34px;border:0;border-radius:17px;background:#aab6ae;padding:3px;cursor:pointer;flex:none}.switch i{display:block;width:28px;height:28px;border-radius:50%;background:#fff;transition:translate .15s}.switch[aria-checked=true]{background:var(--primary)}.switch[aria-checked=true] i{translate:24px 0}.switch:disabled{opacity:.5;cursor:not-allowed}
 .checks li{display:flex;gap:16px;padding:13px 0;border-bottom:1px solid var(--line);align-items:flex-start}.checks li:last-child{border:0}.checks .status{min-width:62px;padding-top:2px}.checks small{display:block;max-width:60ch}
+
+.invite{background:var(--tint);border-radius:10px;padding:12px 14px;overflow-wrap:anywhere;font-weight:650}.mode .panel{display:grid;gap:12px}blockquote{margin:0;padding:12px 16px;background:var(--tint);border-radius:12px}
+.mode .panel>.between{flex-wrap:nowrap;gap:20px}.mode .switch{flex:none}

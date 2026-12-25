@@ -11,6 +11,7 @@ import { walletCode } from './ledger.ts';
 import { BRAND } from './brand.ts';
 import { levelOf, limitsFor } from './limits.ts';
 import { getSetting } from './settings.ts';
+import { checkTeamCode } from './access.ts';
 
 export const passwordRule = z.string().min(10, 'Use at least 10 characters').max(128).refine(p => /[a-z]/i.test(p) && /\d/.test(p), 'Use letters and at least one number');
 const pinRule = z.string().regex(/^\d{4}$/, 'The PIN is 4 digits').refine(p => !/^(\d)\1{3}$/.test(p) && !'0123456789'.includes(p) && !'9876543210'.includes(p), 'Choose a PIN that is harder to guess');
@@ -31,10 +32,10 @@ export const fullName = text(1, 120, 'Full name').transform((s, x) => {
 export const signUp = z.object({ fullName, email: newCustomer.shape.email, phone: phoneRule, password: passwordRule, confirmPassword: z.string() })
   .refine(d => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'The passwords do not match' })
   .transform(d => ({ ...d.fullName, email: d.email, phone: d.phone, password: d.password }));
-export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer> & { phone?: string }, demo = false) {
+export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer> & { phone?: string }, sample = false) {
   if (await one(c, 'SELECT 1 FROM users WHERE email=$1', [d.email])) throw conflict('An account already uses that email.', 'exists');
   if (d.phone && await one(c, 'SELECT 1 FROM users WHERE phone=$1', [d.phone])) throw conflict('An account already uses that phone number.', 'exists');
-  const u = await one(c, 'INSERT INTO users(email,phone,password_hash,is_demo) VALUES ($1,$2,$3,$4) RETURNING *', [d.email, d.phone ?? null, await hashSecret(d.password), demo]);
+  const u = await one(c, 'INSERT INTO users(email,phone,password_hash,is_demo) VALUES ($1,$2,$3,$4) RETURNING *', [d.email, d.phone ?? null, await hashSecret(d.password), sample]);
   await c.query('INSERT INTO customer_profiles(user_id,first_name,last_name,account_number) VALUES ($1,$2,$3,$4)', [u.id, d.firstName, d.lastName, 'CF' + refCode(8)]);
   const a = await one(c, `INSERT INTO ledger_accounts(code,name,type,normal_side) VALUES ($1,$2,'liability','C') RETURNING id`, [walletCode(u.id), 'Customer wallet']);
   await c.query('INSERT INTO wallets(user_id,ledger_account_id) VALUES ($1,$2)', [u.id, a.id]);
@@ -45,7 +46,7 @@ async function issueCode(c: Tx, user: { id: string; email: string; phone: string
   const code = numericCode();
   await c.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL', [user.id, purpose]);
   await c.query(`INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES ($1,$2,$3,now()+interval '15 minutes')`, [user.id, purpose, codeHash(user.id + purpose + code)]);
-  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone! : user.email, 'Your code', `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`, { live: purpose !== 'phone', secret: true });
+  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone! : user.email, `Your ${BRAND} code`, `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`, { live: purpose !== 'phone', secret: true });
   return code;
 }
 async function useCode(userId: string, purpose: string, code: string) {
@@ -104,6 +105,7 @@ export const authRoutes = Router();
 const r = authRoutes;
 r.post('/register', limit('register', 10, 3600), async (req, res) => {
   const d = parse(signUp, req.body);
+  await checkTeamCode(req.body.teamCode);
   const u = await tx(async c => { const u = await createCustomer(c, d); await audit(c, { type: 'customer', id: u.id, ip: req.ip }, 'customer.registered', ['customer', u.id]); return u; });
   await startSession(res, req, pool, 'c', u.id, false);
   res.status(201).json({ ok: true });
@@ -179,9 +181,9 @@ p.post('/verify/:what/send', async (req, res) => {
   const what = parse(z.enum(['email', 'phone']), req.params.what);
   if (what === 'phone' && !req.user.phone) throw conflict('Add a phone number first.');
   hit('verify:' + req.user.id, 6, 900);
-  const demoCode = await tx(c => issueCode(c, req.user, what));
+  const code = await tx(c => issueCode(c, req.user, what));
   // Shown on screen only when nothing is really sent; otherwise it would prove nothing.
-  res.json(what === 'email' && deliverable(req.user.email) ? { sent: true } : { demoCode });
+  res.json(what === 'email' && deliverable(req.user.email) ? { sent: true } : { code });
 });
 p.post('/verify/:what/confirm', async (req, res) => {
   const what = parse(z.enum(['email', 'phone']), req.params.what);
@@ -238,6 +240,17 @@ p.post('/kyc', async (req, res) => {
   });
   res.status(201).json({ ok: true });
 });
-p.get('/notifications', async (req, res) => res.json({ rows: await many(pool, 'SELECT * FROM notifications WHERE user_id=$1 ORDER BY id DESC LIMIT 100', [req.user.id]) }));
+p.get('/notifications', async (req, res) => res.json({ rows: await many(pool, `SELECT n.*, p.photo FROM notifications n LEFT JOIN customer_profiles p ON p.user_id=(n.meta->>'personId')::uuid WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 100`, [req.user.id]) }));
 p.post('/notifications/read', async (req, res) => { await pool.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL', [req.user.id]); res.json({ ok: true }); });
+/** Kept for staff in the admin, and mailed to the support address so someone can answer from their inbox. */
+p.post('/support', async (req, res) => {
+  hit('support:' + req.user.id, 5, 3600);
+  const u = req.user, d = parse(z.object({ topic: z.enum(['A payment', 'My account', 'Investments', 'Something else']), message: text(10, 2000, 'Message') }), req.body);
+  await tx(async c => {
+    const m = await one(c, 'INSERT INTO support_messages(user_id,topic,body) VALUES ($1,$2,$3) RETURNING id', [u.id, d.topic, d.message]), to = (await getSetting('support', c)).email;
+    if (to) await outbox(c, 'email', to, `${u.first_name} ${u.last_name} needs help: ${d.topic.toLowerCase()}`, d.message, { live: true, replyTo: u.email, meta: { rows: [['Customer', `${u.first_name} ${u.last_name}`], ['Account', u.account_number], ['Email', u.email], ['Phone', u.phone ?? 'Not given']], link: '/admin/support', button: 'Answer in the admin' } });
+    await audit(c, actor(req), 'support.asked', ['support', m.id], { topic: d.topic });
+  });
+  res.status(201).json({ ok: true });
+});
 export { pinRule, uuid };

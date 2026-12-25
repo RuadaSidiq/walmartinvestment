@@ -46,7 +46,7 @@ export function Send() {
   const asked = sp.get('to'), direct = useApi<Person>(asked && !notReady(me.user) ? '/people/' + encodeURIComponent(asked) : null), who = to ?? direct.data;
   const reset = () => { setTo(null); setOther(null); setN(n + 1); if (asked) setSp({}, { replace: true }); };
   if (notReady(me.user)) return <Flow title="Send money"><NeedProfile next="/send" /></Flow>;
-  if (me.user.restrictions.includes('send')) return <Flow title="Send money"><Notice tone="warn">Sending is turned off on your account. Contact support.</Notice></Flow>;
+  if (me.user.restrictions.includes('send')) return <Flow title="Send money"><Notice tone="warn">Sending is turned off on your account. <Link className="link" to="/support">Contact support</Link></Notice></Flow>;
   if (other) return <Payment key={n} method={other} leave={reset} />;
   if (asked && !who) return direct.error ? <Flow title="Send money" back={reset}><ErrorNote e={direct.error} /></Flow> : <Loaded q={direct}>{() => null}</Loaded>;
   return who ? <Pay key={who.id + n} to={who} back={reset} again={reset} /> : <Pick key={n} pick={p => { setTo(p); scrollTo(0, 0); }} other={setOther} />;

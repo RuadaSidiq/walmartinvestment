@@ -33,7 +33,8 @@ One Node process serves the API and both web apps. PostgreSQL holds everything.
 - Every administrative action goes to an audit log the database will not let anyone alter.
 - Limits come from the customer's level (`settings.levels`), then anything set on the account (`limits.ts`). The most an account can hold is checked after the credit, inside the same database transaction, so it cannot be raced. Payouts and refunds are never blocked by it.
 - Nobody can make a transaction until an administrator approves them (`requireProfile`). The app mentions this only when they try.
-- Test mode (`mode.ts`) is the one switch behind every "no real money" line. It is a setting, changed by a Super Administrator, and the server refuses to turn it off until `readiness()` passes.
+- Demo mode (`access.ts`) is the launch switch, in Settings. While it is on, sign-up needs the team code, and money can be created in the treasury. The server refuses to turn it off until `readiness()` passes: payments (`LIVE` in `provider.ts`), identity checks, no opening balances, and a support email. Nothing outside that Settings tab mentions it, and `e2e/run.mjs` fails if any screen, message, receipt or report does.
+- `notify()` is the one way to tell a customer something. It writes the in-app notice, the phone notification and the email together, with the amount and the person in `meta`. The email design is `html()` in `email.ts`.
 - Only a Super Administrator can add or change Super and Sub Super Administrators.
 - `push.ts` accepts only the known browser push services as delivery addresses. Its keys are created on first use and kept encrypted in the database.
 
