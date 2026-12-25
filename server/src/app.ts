@@ -5,7 +5,7 @@ import { adminRoutes } from './admin.ts';
 import { authRoutes, profileRoutes } from './auth.ts';
 import { passkeyLogin, passkeyManage } from './passkeys.ts';
 import { walletRoutes } from './wallet.ts';
-import { investRoutes } from './invest.ts';
+import { investRoutes, publicProducts } from './invest.ts';
 import { handleWebhook } from './provider.ts';
 import { csrf, limit, onError, uuid } from './http.ts';
 import { AppError, missing } from './errors.ts';
@@ -38,6 +38,7 @@ export function createApp() {
     const m = await one(pool, 'SELECT mime, data FROM media WHERE id=$1', [uuid(req.params.id)]); if (!m) throw missing();
     res.set({ 'Content-Type': m.mime, 'Cache-Control': 'public, max-age=31536000, immutable' }).send(m.data);
   });
+  api.get('/public/products', async (_q, res) => { res.json({ rows: await publicProducts() }); });
   api.get('/health', async (_q, res) => { await pool.query('SELECT 1'); res.json({ ok: true }); });
   api.use('/admin', adminRoutes);
   const maintenance: RequestHandler = async (_q, _s, next) => { const m = await getSetting('maintenance'); if (m.enabled) throw new AppError(503, 'maintenance', m.message); next(); };
@@ -46,6 +47,7 @@ export function createApp() {
   app.use('/api', api);
   const dist = fileURLToPath(new URL('../../web/dist', import.meta.url));
   if (existsSync(dist)) {
+    app.use('/assets', express.static(dist + '/assets', { immutable: true, maxAge: '1y', fallthrough: false })); // hashed names
     app.use(express.static(dist, { index: false }));
     app.get(/^\/admin(\/.*)?$/, (_q, res) => res.sendFile(dist + '/admin.html'));
     app.get(/.*/, (_q, res) => res.sendFile(dist + '/index.html'));

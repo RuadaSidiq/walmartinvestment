@@ -1,0 +1,35 @@
+# Development log
+
+## Phase 1: Foundations
+Schema and migrations, double-entry ledger, sessions, audit log, roles, settings, demo seed. The database itself blocks unbalanced journals and edits to history.
+
+## Phase 2: Accounts and wallet
+Registration, sign-in, email and phone codes, password reset, PIN, authenticator app, passkeys, identity checks. Deposits, withdrawals, internal, mobile money and bank transfers, beneficiaries, limits, PDF receipts, fraud flags. New accounts start at zero.
+
+## Phase 3: Investments
+Categories, versioned products, marketplace, calculator, terms acceptance, holds for reviewed products, portfolio, early withdrawal.
+
+## Phase 4: Returns
+Daily accrual, schedules, payout approval and release, returns funding, calendar, demo clock.
+
+## Phase 5: Admin dashboard and design
+Dashboard for every backend function. Early screens looked like a generic template and were redrawn as a printed account statement: rules instead of boxes, tables, hanging headings. Product pictures are field plans whose shaded plots show how much has been taken up. The front page uses captures of the app itself (`node e2e/capture.cjs` refreshes them).
+
+## Phase 6: Checks and preparation
+Browser journeys, backup and restore rehearsal, security review, deployment notes.
+
+Problems found and fixed here:
+- Typing in a new product before its defaults arrived discarded them, including the terms. The editor now waits.
+- Seeded history was posted out of date order, so running balances looked wrong. It is now posted oldest first.
+- Axis labels on charts were hidden by a style rule meant for the field plans.
+
+## Decisions
+- **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The demo label cannot be turned off either.
+- **Currency:** US dollars, one currency, also set in `brand.ts`.
+- **Administrators cannot edit balances.** They send or take back funds, with a reason, through the ledger.
+
+## Known limits
+- Email and SMS are not sent. Codes appear on screen; reset codes appear in the admin message outbox.
+- Payments, the exchange with providers and identity documents are simulated.
+- One currency, one language, one server instance.
+- Passkeys were tested with a virtual authenticator, not physical phones.

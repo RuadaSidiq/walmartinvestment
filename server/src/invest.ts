@@ -57,6 +57,9 @@ export async function investmentDetail(c: Db, id: string, userId?: string) {
     transactions: await many(c, `SELECT id, reference, type, amount, status, created_at FROM transactions WHERE metadata->>'investmentId'=$1 ORDER BY created_at`, [id]) };
 }
 
+/** What anyone may see before signing up. */
+export const publicProducts = () => many(pool, `SELECT p.id, v.name, v.description, v.image_id, v.method, v.rate_bps, v.fixed_return, v.duration_value, v.duration_unit, v.maturity_date, v.frequency, v.min_amount, v.capacity, v.risk, ${TAKEN} taken FROM ${FROM} WHERE p.status='published' ORDER BY p.created_at LIMIT 12`);
+
 export const investRoutes = Router();
 const r = investRoutes;
 r.use(customerAuth);

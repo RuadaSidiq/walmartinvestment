@@ -1,0 +1,44 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/browser';
+import { Fingerprint } from 'lucide-react';
+import { api, useAction } from '../shared/api.ts';
+import { Art, Button, Check2, ErrorNote, Field, Form, Logo, Notice, useConfig, useToast } from '../shared/ui.tsx';
+type Mode = 'login' | 'register' | 'totp' | 'forgot' | 'reset';
+export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }) {
+  const cfg = useConfig(), toast = useToast(), a = useAction(), [mode, setMode] = useState<Mode>(start), [agree, setAgree] = useState(false);
+  const [f, set] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', code: '' });
+  const go = (m: Mode) => { a.setError(null); set(x => ({ ...x, code: '', password: '' })); setMode(m); };
+  const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) }), fe = a.error?.fields ?? {};
+  const submit = () => a.run(async () => {
+    if (mode === 'login') { const r = await api('/login', { body: { email: f.email, password: f.password } }); return r.mfaRequired ? go('totp') : done(); }
+    if (mode === 'totp') { await api('/login/totp', { body: { code: f.code } }); return done(); }
+    if (mode === 'register') { await api('/register', { body: f }); toast('Account created'); return done(); }
+    if (mode === 'forgot') { await api('/password/forgot', { body: { email: f.email } }); return go('reset'); }
+    await api('/password/reset', { body: { email: f.email, code: f.code, password: f.password } }); toast('Password changed. Sign in with the new one.'); go('login');
+  });
+  const passkey = () => a.run(async () => {
+    const { options, challengeId } = await api('/login/passkey/options', { body: {} });
+    const response = await startAuthentication({ optionsJSON: options }).catch(() => null);
+    if (response) { await api('/login/passkey', { body: { challengeId, response } }); await done(); }
+  });
+  const T = { login: ['Welcome back', 'Sign in'], register: ['Open your account', 'Create account'], totp: ['Two-factor code', 'Continue'], forgot: ['Reset your password', 'Send code'], reset: ['Choose a new password', 'Save password'] }[mode];
+  const pw = <Field label={mode === 'reset' ? 'New password' : 'Password'} error={fe.password} hint={mode === 'login' ? undefined : 'At least 10 characters with a number. Do not reuse a real password.'}><input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} {...bind('password')} /></Field>;
+  return <main className="auth"><section className="auth-art"><Link to="/" aria-label="Home"><Logo light /></Link><div className="field-plan"><Art seed="crestfield" filled={.34} cols={7} rows={9} /></div><p>{cfg.branding.tagline} Balances, payments and returns here are simulated.</p></section>
+    <section className="auth-form"><div><h1>{T[0]}</h1>
+      {mode === 'register' && <Notice tone="warn">This is a demo. Use made-up details, not your real ID or bank information.</Notice>}
+      {mode === 'reset' && <Notice>If that email has an account, a code was created. This demo does not send email, so ask an administrator for the code from the message outbox.</Notice>}
+      <ErrorNote e={a.error} />
+      <Form onSubmit={submit}>
+        {mode === 'register' && <div className="two"><Field label="First name" error={fe.firstName}><input autoComplete="given-name" {...bind('firstName')} /></Field><Field label="Last name" error={fe.lastName}><input autoComplete="family-name" {...bind('lastName')} /></Field></div>}
+        {mode !== 'totp' && mode !== 'reset' && <Field label="Email" error={fe.email}><input type="email" autoComplete="email" {...bind('email')} /></Field>}
+        {mode === 'register' && <Field label="Phone number" error={fe.phone}><input type="tel" autoComplete="tel" {...bind('phone')} /></Field>}
+        {(mode === 'totp' || mode === 'reset') && <Field label="6-digit code" error={fe.code}><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...bind('code')} /></Field>}
+        {mode !== 'totp' && mode !== 'forgot' && pw}
+        {mode === 'register' && <Check2 checked={agree} onChange={setAgree}>I understand this is a demo and that no balance shown here is real money.</Check2>}
+        <Button type="submit" busy={a.busy} disabled={mode === 'register' && !agree} className="full">{T[1]}</Button>
+        {mode === 'login' && browserSupportsWebAuthn() && <Button kind="ghost" onClick={passkey} disabled={a.busy} className="full"><Fingerprint size={18} />Use fingerprint or face</Button>}
+      </Form>
+      <p className="auth-alt">{mode === 'login' ? <><button className="link" onClick={() => go('register')}>Create an account</button><button className="link" onClick={() => go('forgot')}>Forgot password?</button></> : <button className="link" onClick={() => go('login')}>Back to sign in</button>}</p>
+    </div></section></main>;
+}
