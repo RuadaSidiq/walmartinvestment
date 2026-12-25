@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { lock, many, one, pool, tx, type Db, type Tx } from './db.ts';
-import { actor, amount, customerAuth, dateRange, hit, idemKey, like, page, parse, requirePin, text, uuid, Where } from './http.ts';
+import { actor, amount, customerAuth, dateRange, hit, idemKey, like, page, parse, requirePin, requireProfile, text, uuid, Where } from './http.ts';
 import { AppError, bad, conflict, missing } from './errors.ts';
 import { ACC, balanceOf, insertTx, post, walletCode } from './ledger.ts';
 import { getSetting, type SettingsMap } from './settings.ts';
@@ -110,7 +110,7 @@ r.post('/fees/quote', async (req, res) => {
   const fee = await feeFor(d.kind, d.amount);
   res.json({ amount: d.amount, fee, total: d.kind === 'deposit' ? d.amount - fee : d.amount + fee });
 });
-r.post('/transfers', async (req, res) => {
+r.post('/transfers', requireProfile, async (req, res) => {
   const d = parse(recipientShape.extend({ amount, note: z.string().trim().max(140).default(''), pin: z.string(), saveAs: z.string().trim().max(60).default(''), confirmDuplicate: z.boolean().default(false) }), req.body);
   const key = idemKey(req), kind = `transfer_${d.method}` as FeeKey, hash = sha256(JSON.stringify([kind, d.account, d.institution, d.amount]));
   await requireMethod(kind);
@@ -135,7 +135,7 @@ r.post('/transfers', async (req, res) => {
   });
   res.status(201).json(txView(t, req.user.id));
 });
-r.post('/withdrawals', async (req, res) => {
+r.post('/withdrawals', requireProfile, async (req, res) => {
   const d = parse(z.object({ method: z.enum(['momo', 'bank']), account: text(3, 40, 'Account'), institution: z.string().max(80), amount, pin: z.string(), confirmDuplicate: z.boolean().default(false) }), req.body);
   const key = idemKey(req), hash = sha256(JSON.stringify(['withdrawal', d.method, d.account, d.institution, d.amount]));
   await requireMethod('withdrawal');
@@ -154,7 +154,7 @@ r.post('/withdrawals', async (req, res) => {
   });
   res.status(201).json(txView(t, req.user.id));
 });
-r.post('/deposits', async (req, res) => {
+r.post('/deposits', requireProfile, async (req, res) => {
   const d = parse(z.object({ method: z.enum(['momo', 'bank']), amount: amount.max(10_000_000, 'Sandbox deposits are capped at $100,000') }), req.body);
   await requireMethod('deposit');
   const key = idemKey(req), hash = sha256(JSON.stringify(['deposit', d.method, d.amount]));

@@ -12,7 +12,7 @@ export const TxRow = ({ t }: { t: any }) => { const [d, m] = day(t.createdAt).sp
   <span><b>{t.title || TX[t.type]}</b><small>{TX[t.type]}{t.status !== 'completed' && <em className={t.status}> {t.status}</em>}</small></span><b className={'num amt ' + (t.status === 'failed' ? 'struck' : t.direction)}>{t.direction === 'in' ? '+' : '-'}{money(t.amount)}</b></Link>; };
 function Setup() {
   const { me: { user: u } } = useMe();
-  const steps: [string, string, boolean, string][] = [['Confirm your email and phone', 'Raises your payment limit', u.emailVerified && u.phoneVerified, '/profile#contact'], ['Create a transaction PIN', 'Needed to authorise payments', u.hasPin, '/profile#security'], [u.kycStatus === 'pending' ? 'Identity check in review' : 'Verify your identity', 'Opens investing and withdrawals', ['approved', 'pending'].includes(u.kycStatus), '/profile#identity']];
+  const steps: [string, string, boolean, string][] = [['Confirm your email', 'Raises your payment limit', u.emailVerified, '/profile#contact'], ['Create a transaction PIN', 'Needed to authorise payments', u.hasPin, '/profile#security'], [u.kycStatus === 'pending' ? 'Profile in review' : 'Finish your profile', 'Needed before your first transaction', ['approved', 'pending'].includes(u.kycStatus), '/finish-profile']];
   if (steps.every(s => s[2])) return null;
   return <section className="setup"><h2>Before you start</h2><ol>{steps.map(([l, why, ok, to], i) => <li key={l} className={ok ? 'done' : ''}><i>{ok ? <Check size={15} /> : i + 1}</i>{ok ? <span>{l}</span> : <Link to={to}>{l}<small>{why}</small></Link>}</li>)}</ol></section>;
 }

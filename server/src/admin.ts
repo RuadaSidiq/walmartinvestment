@@ -69,7 +69,7 @@ r.get('/overview', can('overview.view'), async (_req, res) => {
 });
 
 // ── Customers ──
-const mask = (u: any, see: boolean) => see ? u : { ...u, email: u.email.replace(/^(.).*(@.*)$/, '$1•••$2'), phone: '•••• ' + u.phone.slice(-3) };
+const mask = (u: any, see: boolean) => see ? u : { ...u, email: u.email.replace(/^(.).*(@.*)$/, '$1•••$2'), phone: u.phone && '•••• ' + u.phone.slice(-3) };
 const CUSTOMER = 'users u JOIN customer_profiles p ON p.user_id=u.id JOIN wallets w ON w.user_id=u.id JOIN ledger_accounts a ON a.id=w.ledger_account_id';
 r.get('/customers', can('customers.view'), async (req, res) => {
   const w = new Where(), q = req.query;
@@ -92,7 +92,7 @@ r.get('/customers/:id', can('customers.view'), async (req, res) => {
     many(pool, `SELECT id, action, details, created_at, ip FROM audit_logs WHERE actor_id=$1 OR (entity_type='customer' AND entity_id=$1::text) ORDER BY id DESC LIMIT 50`, [id]),
     many(pool, 'SELECT * FROM fraud_flags WHERE user_id=$1 ORDER BY id DESC', [id])]);
   if (see) await audit(pool, actor(req), 'customer.sensitive_viewed', ['customer', id]);
-  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, document_number_enc: undefined, document_number: see ? decrypt(k.document_number_enc) : '••••' })), transactions: tx, entries, investments: inv, activity, flags });
+  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, document_number_enc: undefined, document_number: see ? decrypt(k.document_number_enc) : '••••', test_ssn_last4: see ? k.test_ssn_last4 : null })), transactions: tx, entries, investments: inv, activity, flags });
 });
 r.post('/customers/:id/status', can('customers.manage'), async (req, res) => {
   const id = uuid(req.params.id), d = parse(z.object({ status: z.enum(['active', 'suspended']), reason: text(5, 300, 'Reason') }), req.body);

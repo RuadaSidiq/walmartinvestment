@@ -7,20 +7,20 @@ await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
 await (await import('../src/migrate.ts')).migrate(); await (await import('../src/baseline.ts')).baseline();
 const { deliverEmails, html } = await import('../src/email.ts');
 const { notify } = await import('../src/notify.ts');
-const { newCustomer } = await import('../src/auth.ts');
+const { signUp } = await import('../src/auth.ts');
 const server = (await import('../src/app.ts')).createApp().listen(0); await new Promise(r => server.once('listening', r));
 const url = `http://localhost:${(server.address() as any).port}/api`; after(async () => { server.close(); await pool.end(); });
 const post = (path: string, body: unknown, cookie = '') => fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'crestfield', cookie }, body: JSON.stringify(body) });
-const person = (email: string, phone: string, firstName = 'Esi') => ({ firstName, lastName: 'Walker', email, phone, password: 'made-up-pass-1' });
+const person = (email: string, fullName = 'Esi Walker') => ({ fullName, email, password: 'made-up-pass-1', confirmPassword: 'made-up-pass-1' });
 let sent: any[] = []; const good = async (m: any) => { sent.push(m); return { ok: true }; };
 
 test('sign-up, code and transfer emails are sent; codes stay private', async () => {
-  const r = await post('/register', person('delivered+a@resend.dev', '0244000111')); assert.ok(r.ok, await r.clone().text());
+  const r = await post('/register', person('delivered+a@resend.dev')); assert.ok(r.ok, await r.clone().text());
   const cookie = r.headers.getSetCookie()[0].split(';')[0], u = await one(pool, `SELECT * FROM users WHERE email='delivered+a@resend.dev'`);
   await notify(pool, u.id, 'transfer_received', { from: 'Ama M.', amount: '$5.00', ref: 'X' });
   assert.equal((await one(pool, `SELECT status FROM message_outbox WHERE body LIKE 'Ama M.%' AND channel='email'`)).status, 'held_demo', 'unverified address gets no transfer mail');
   const s = await (await post('/verify/email/send', {}, cookie)).json(); assert.deepEqual(s, { sent: true });
-  assert.match((await (await post('/verify/phone/send', {}, cookie)).json()).demoCode, /^\d{6}$/);
+  await pool.query(`UPDATE users SET phone='0244000111' WHERE id=$1`, [u.id]); assert.match((await (await post('/verify/phone/send', {}, cookie)).json()).demoCode, /^\d{6}$/);
   await deliverEmails(good); assert.equal(sent.length, 2); assert.match(sent[0].subject, /Welcome, Esi/); assert.match(sent[0].body, /Demo: no real money/);
   const code = sent[1].body.match(/\d{6}/)[0]; assert.ok(!(await one(pool, 'SELECT body FROM message_outbox WHERE id=$1', [sent[1].id])).body.includes(code));
   assert.ok((await post('/verify/email/confirm', { code }, cookie)).ok);
@@ -28,7 +28,7 @@ test('sign-up, code and transfer emails are sent; codes stay private', async () 
   sent = []; await deliverEmails(good); assert.deepEqual(sent.map(m => m.subject), ['[Crestfield] Transfer sent']); assert.match(sent[0].body, /^\$5\.00 was sent to Ama M\. Ref X\./); await deliverEmails(good); assert.equal(sent.length, 1);
 });
 test('reserved addresses are never mailed', async () => {
-  assert.ok((await post('/register', person('b@demo.example', '0244000112'))).ok); assert.deepEqual((await many(pool, `SELECT DISTINCT status FROM message_outbox WHERE recipient='b@demo.example'`)).map(r => r.status), ['held_demo']);
+  assert.ok((await post('/register', person('b@demo.example'))).ok); assert.deepEqual((await many(pool, `SELECT DISTINCT status FROM message_outbox WHERE recipient='b@demo.example'`)).map(r => r.status), ['held_demo']);
 });
 test('temporary failures retry, permanent ones stop, old codes are dropped', async () => {
   const add = (secret: boolean, age = 0) => one(pool, `INSERT INTO message_outbox(channel,recipient,subject,body,status,secret,created_at) VALUES ('email','delivered@resend.dev','s','123456','queued',$1,now()-make_interval(mins=>$2)) RETURNING id`, [secret, age]);
@@ -40,7 +40,7 @@ test('temporary failures retry, permanent ones stop, old codes are dropped', asy
   const c = await add(true, 16); sent = []; await deliverEmails(good); assert.equal(sent.length, 0); assert.equal((await get(c.id)).status, 'failed');
 });
 test('names cannot carry links, and mail content is escaped', () => {
-  for (const n of ['Visit evil.com', 'http://x', 'a@b', '<b>']) assert.ok(!newCustomer.safeParse(person('a@b.co', '0244000113', n)).success, n);
-  for (const n of ['Zoë', "O'Brien", 'Mary-Jane', 'J. R.', '李']) assert.ok(newCustomer.safeParse(person('a@b.co', '0244000113', n)).success, n);
+  for (const n of ['evil.com', 'http://x', 'a@b', '<b>']) assert.ok(!signUp.safeParse(person('a@b.co', n + ' Walker')).success, n);
+  for (const n of ['Zoë', "O'Brien", 'Mary-Jane', 'J. R.', '李']) assert.ok(signUp.safeParse(person('a@b.co', n + ' Walker')).success, n);
   assert.ok(!html({ subject: '<img>', body: '<script>' }).match(/<img>|<script>/));
 });

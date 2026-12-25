@@ -3,7 +3,7 @@ import { BRAND, DEMO_LABEL } from './brand.ts';
 import { deliverable } from './email.ts';
 type T = [title: string, body: string, email: boolean, sms: boolean];
 export const templateDefaults: Record<string, T> = {
-  welcome: ['Welcome, {name}', 'Your account is open with a balance of zero. Verify your email and phone to raise your limits.', true, false],
+  welcome: ['Welcome, {name}', 'Your account is open with a balance of zero. Verify your email, then finish your profile before your first transaction.', true, false],
   kyc_approved: ['Identity check approved', 'Your limits have been raised and you can now invest.', true, true],
   kyc_rejected: ['Identity check not approved', 'Reason: {reason}. You can submit again.', true, true],
   deposit: ['Deposit completed', '{amount} was added to your wallet. Ref {ref}.', true, false],
@@ -34,7 +34,7 @@ export async function notify(c: Db, userId: string, kind: keyof typeof templateD
   await c.query('INSERT INTO notifications(user_id,kind,title,body,link) VALUES ($1,$2,$3,$4,$5)', [userId, kind, title, body, link ?? null]);
   const u = await one(c, 'SELECT email, phone, email_verified_at FROM users WHERE id=$1', [userId]);
   if (t?.email ?? d[2]) await outbox(c, 'email', u.email, title, body, { live: LIVE.has(kind) && (kind === 'welcome' || !!u.email_verified_at) });
-  if (t?.sms ?? d[3]) await outbox(c, 'sms', u.phone, null, `${title}: ${body}`);
+  if (u.phone && (t?.sms ?? d[3])) await outbox(c, 'sms', u.phone, null, `${title}: ${body}`);
 }
 export const outbox = (c: Db, channel: 'email' | 'sms', to: string, subject: string | null, body: string, o: { live?: boolean; secret?: boolean } = {}) =>
   c.query('INSERT INTO message_outbox(channel,recipient,subject,body,status,secret) VALUES ($1,$2,$3,$4,$5,$6)', [channel, to, subject && `[${BRAND}] ${subject}`, `${body}\n\n${DEMO_LABEL}.`, channel === 'email' && o.live && deliverable(to) ? 'queued' : 'held_demo', !!o.secret]);

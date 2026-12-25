@@ -60,6 +60,11 @@ export const customerAuth: RequestHandler = async (req, _res, next) => {
   if (req.user.status !== 'active') throw new AppError(403, 'suspended', 'This account is suspended. Contact support.');
   next();
 };
+/** Nobody starts a transaction before the second stage of sign-up is submitted. */
+export const requireProfile: RequestHandler = (req, _res, next) => {
+  if (!['pending', 'approved'].includes(req.user.kyc_status)) throw new AppError(403, 'profile_incomplete', 'Finish your profile before your first transaction.');
+  next();
+};
 export const adminAuth: RequestHandler = async (req, _res, next) => {
   const s = await loadSession(req, 'a');
   if (!s || s.mfa_pending) throw signIn();

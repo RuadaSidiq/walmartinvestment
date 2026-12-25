@@ -5,8 +5,9 @@ import { Check, Fingerprint, LogOut, Trash2 } from 'lucide-react';
 import { api, useAction, useApi } from '../shared/api.ts';
 import { TotpModal } from '../shared/TotpModal.tsx';
 import { Button, Empty, ErrorNote, Field, Form, Loaded, Modal, Notice, PinInput, Rows, Status, useConfig, useToast } from '../shared/ui.tsx';
-import { money, nice, time } from '../shared/format.ts';
+import { day, money, nice, time } from '../shared/format.ts';
 import { useMe } from './App.tsx';
+import { needsProfile } from './Finish.tsx';
 export function Profile() {
   const { me, signOut } = useMe(), cfg = useConfig(), { hash } = useLocation();
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
@@ -19,20 +20,18 @@ export function Profile() {
 function Contact() {
   const { me: { user: u }, refresh } = useMe(), [what, setWhat] = useState<'email' | 'phone' | null>(null), [demo, setDemo] = useState(''), [code, setCode] = useState(''), a = useAction(), toast = useToast();
   const send = (w: 'email' | 'phone') => a.run(async () => { const r = await api(`/verify/${w}/send`, { body: {} }); setDemo(r.demoCode ?? ''); setCode(''); setWhat(w); });
-  return <section className="card" id="contact"><h2>Contact details</h2><Rows items={(['email', 'phone'] as const).map(w => [nice(w), <span className="row end">{u[w]}{u[w + 'Verified'] ? <Status s="approved" label="Verified" /> : <Button small kind="ghost" busy={a.busy} onClick={() => send(w)}>Verify</Button>}</span>])} />{!what && <ErrorNote e={a.error} />}
+  return <section className="card" id="contact"><h2>Contact details</h2><Rows items={(['email', 'phone'] as const).map(w => [nice(w), <span className="row end">{u[w] ?? 'Not added'}{!u[w] ? null : u[w + 'Verified'] ? <Status s="approved" label="Verified" /> : <Button small kind="ghost" busy={a.busy} onClick={() => send(w)}>Verify</Button>}</span>])} />{!what && <ErrorNote e={a.error} />}
     {what && <Modal title={`Verify your ${what}`} onClose={() => setWhat(null)}><Form onSubmit={() => a.run(async () => { await api(`/verify/${what}/confirm`, { body: { code } }); await refresh(); setWhat(null); toast(nice(what) + ' verified'); })}>{demo ? <Notice>No message is sent in this demo. Your code is <b>{demo}</b>.</Notice> : <p>We emailed a code to <b>{u.email}</b>. It lasts 15 minutes. If it does not arrive, check spam, then close this and press Verify again.</p>}<Field label="6-digit code"><input inputMode="numeric" maxLength={6} autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} /></Field><ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={code.length !== 6}>Confirm</Button></Form></Modal>}</section>;
 }
 function Details() {
-  const { me: { user: u }, refresh } = useMe(), a = useAction(), toast = useToast(), [f, set] = useState({ firstName: u.firstName, lastName: u.lastName, dateOfBirth: u.dateOfBirth ?? '', address: u.address ?? '', city: u.city ?? '', country: u.country ?? '' });
-  const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) }), e = a.error?.fields ?? {}, locked = u.kycStatus === 'approved';
-  return <section className="card" id="details"><h2>Personal details</h2><Form className="mt" onSubmit={() => a.run(async () => { await api('/me', { method: 'PATCH', body: { ...f, dateOfBirth: f.dateOfBirth || null, address: f.address || null, city: f.city || null, country: f.country || null } }); await refresh(); toast('Details saved'); })}>
-    <div className="two"><Field label="First name" error={e.firstName} hint={locked ? 'Locked after verification' : undefined}><input disabled={locked} {...bind('firstName')} /></Field><Field label="Last name" error={e.lastName}><input disabled={locked} {...bind('lastName')} /></Field></div><div className="two"><Field label="Date of birth" error={e.dateOfBirth}><input type="date" {...bind('dateOfBirth')} /></Field><Field label="Country" error={e.country}><input {...bind('country')} /></Field></div><div className="two"><Field label="Address" error={e.address}><input {...bind('address')} /></Field><Field label="City" error={e.city}><input {...bind('city')} /></Field></div><ErrorNote e={a.error} /><div><Button type="submit" busy={a.busy}>Save details</Button></div></Form></section>;
+  const { me: { user: u }, refresh } = useMe(), a = useAction(), toast = useToast(), [f, set] = useState({ fullName: `${u.firstName} ${u.lastName}`, phone: u.phone ?? '' }), e = a.error?.fields ?? {}, locked = !needsProfile(u);
+  return <section className="card" id="details"><h2>Personal details</h2><Form className="mt" onSubmit={() => a.run(async () => { await api('/me', { method: 'PATCH', body: { fullName: f.fullName, phone: f.phone || null } }); await refresh(); toast('Details saved'); })}>
+    <div className="two"><Field label="Full name" error={e.fullName} hint={locked ? 'Locked once your profile is submitted' : undefined}><input disabled={locked} value={f.fullName} onChange={x => set({ ...f, fullName: x.target.value })} /></Field><Field label="Phone number (optional)" error={e.phone}><input type="tel" autoComplete="tel" value={f.phone} onChange={x => set({ ...f, phone: x.target.value })} /></Field></div><ErrorNote e={a.error} /><div><Button type="submit" busy={a.busy}>Save details</Button></div></Form></section>;
 }
 function Identity() {
-  const { me, refresh } = useMe(), cfg = useConfig(), a = useAction(), toast = useToast(), [doc, setDoc] = useState<string>(cfg.kyc.documentTypes[0]), s = me.user.kycStatus;
-  return <section className="card stack" id="identity"><div className="between"><h2>Identity check</h2>{s !== 'none' && <Status s={s} />}</div>{s === 'approved' ? <p>Your identity check is approved. You have the highest limits.</p> : s === 'pending' ? <p>Our team is reviewing your submission. You will get a notification with the result.</p> : <>
-    {s === 'rejected' && <Notice tone="bad">Not approved: {me.kyc?.reason}</Notice>}<Notice>We never ask for real documents in this demo. Pick a type and we generate a test document for you.</Notice>
-    <Form onSubmit={() => a.run(async () => { await api('/kyc', { body: { documentType: doc } }); await refresh(); toast('Submitted for review'); })}><Field label="Document type"><select value={doc} onChange={e => setDoc(e.target.value)}>{cfg.kyc.documentTypes.map((d: string) => <option key={d}>{d}</option>)}</select></Field><ErrorNote e={a.error} /><div><Button type="submit" busy={a.busy}>Submit test document</Button></div></Form></>}</section>;
+  const { me } = useMe(), u = me.user, s = u.kycStatus;
+  return <section className="card stack" id="identity"><div className="between"><h2>Profile and ID</h2>{s !== 'none' && <Status s={s} />}</div>{needsProfile(u) ? <>{s === 'rejected' && <Notice tone="bad">Not approved: {me.kyc?.reason}</Notice>}<p>Add your country, address, date of birth, test ID and made-up SSN before your first transaction.</p><div><Link className="btn primary" to="/finish-profile?next=/profile">Finish profile</Link></div></>
+    : <><p>{s === 'approved' ? 'Your profile is approved. You have the highest limits.' : 'Our team is reviewing your profile. You will get a notification with the result.'}</p><Rows items={[['Country', u.country], ['Address', u.address], ['Date of birth', u.dateOfBirth && day(u.dateOfBirth)], ['ID', me.kyc?.document_type]]} /></>}</section>;
 }
 function Security() {
   const { me: { user: u }, refresh } = useMe(), q = useApi('/security/sessions'), toast = useToast(), a = useAction(), [m, setM] = useState<'pin' | 'password' | 'totp' | null>(null), [f, set] = useState({ pin: '', pin2: '', password: '', current: '', code: '' }), [totp, setTotp] = useState<any>(null);

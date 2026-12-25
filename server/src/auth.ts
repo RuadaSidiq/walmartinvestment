@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { many, one, pool, tx, type Tx } from './db.ts';
-import { actor, clearSession, customerAuth, hit, limit, loadSession, parse, startSession, text, uuid } from './http.ts';
+import { lock, many, one, pool, tx, type Tx } from './db.ts';
+import { actor, clearSession, customerAuth, hit, isDate, limit, loadSession, parse, startSession, text, uuid } from './http.ts';
 import { AppError, bad, conflict } from './errors.ts';
 import { checkTotp, codeHash, decrypt, encrypt, hashSecret, newTotpSecret, numericCode, refCode, verifySecret } from './crypto.ts';
 import { audit } from './audit.ts';
@@ -16,24 +16,34 @@ const pinRule = z.string().regex(/^\d{4}$/, 'The PIN is 4 digits').refine(p => !
 const phoneRule = z.string().transform(s => s.replace(/[\s()-]/g, '')).pipe(z.string().regex(/^\+?\d{9,15}$/, 'Enter a valid phone number'));
 // Names appear in emails to other people, so nothing that could become a link.
 const nameRule = (label: string) => text(1, 60, label).refine(s => /^[\p{L}\p{M} .'’-]+$/u.test(s) && !/\.[^ ]/.test(s), `${label} can only use letters, spaces, hyphens and apostrophes`);
+/** Staff-side and seed shape. The public form sends one full name. */
 export const newCustomer = z.object({
   firstName: nameRule('First name'), lastName: nameRule('Last name'),
-  email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200), phone: phoneRule, password: passwordRule,
+  email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200), password: passwordRule,
 });
-export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer>, demo = false) {
-  if (await one(c, 'SELECT 1 FROM users WHERE email=$1 OR phone=$2', [d.email, d.phone])) throw conflict('An account already uses that email or phone number.', 'exists');
-  const u = await one(c, 'INSERT INTO users(email,phone,password_hash,is_demo) VALUES ($1,$2,$3,$4) RETURNING *', [d.email, d.phone, await hashSecret(d.password), demo]);
+const fullName = text(1, 120, 'Full name').transform((s, x) => {
+  const [firstName, ...rest] = s.split(/\s+/), lastName = rest.join(' '), r = newCustomer.pick({ firstName: true, lastName: true }).safeParse({ firstName, lastName });
+  if (!lastName) { x.addIssue({ code: 'custom', message: 'Enter your first and last name' }); return z.NEVER; }
+  if (!r.success) { x.addIssue({ code: 'custom', message: 'Names can only use letters, spaces, hyphens and apostrophes' }); return z.NEVER; }
+  return r.data;
+});
+export const signUp = z.object({ fullName, email: newCustomer.shape.email, password: passwordRule, confirmPassword: z.string() })
+  .refine(d => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'The passwords do not match' })
+  .transform(d => ({ ...d.fullName, email: d.email, password: d.password }));
+export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer> & { phone?: string }, demo = false) {
+  if (await one(c, 'SELECT 1 FROM users WHERE email=$1', [d.email])) throw conflict('An account already uses that email.', 'exists');
+  const u = await one(c, 'INSERT INTO users(email,phone,password_hash,is_demo) VALUES ($1,$2,$3,$4) RETURNING *', [d.email, d.phone ?? null, await hashSecret(d.password), demo]);
   await c.query('INSERT INTO customer_profiles(user_id,first_name,last_name,account_number) VALUES ($1,$2,$3,$4)', [u.id, d.firstName, d.lastName, 'CF' + refCode(8)]);
   const a = await one(c, `INSERT INTO ledger_accounts(code,name,type,normal_side) VALUES ($1,$2,'liability','C') RETURNING id`, [walletCode(u.id), 'Customer wallet']);
   await c.query('INSERT INTO wallets(user_id,ledger_account_id) VALUES ($1,$2)', [u.id, a.id]);
   await notify(c, u.id, 'welcome', { name: d.firstName }, '/profile');
   return u;
 }
-async function issueCode(c: Tx, user: { id: string; email: string; phone: string }, purpose: 'email' | 'phone' | 'reset') {
+async function issueCode(c: Tx, user: { id: string; email: string; phone: string | null }, purpose: 'email' | 'phone' | 'reset') {
   const code = numericCode();
   await c.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL', [user.id, purpose]);
   await c.query(`INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES ($1,$2,$3,now()+interval '15 minutes')`, [user.id, purpose, codeHash(user.id + purpose + code)]);
-  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone : user.email, 'Your code', `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`, { live: purpose !== 'phone', secret: true });
+  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone! : user.email, 'Your code', `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`, { live: purpose !== 'phone', secret: true });
   return code;
 }
 async function useCode(userId: string, purpose: string, code: string) {
@@ -46,7 +56,7 @@ export const safeUser = (u: any) => ({
   id: u.id, email: u.email, phone: u.phone, firstName: u.first_name, lastName: u.last_name, accountNumber: u.account_number, kycStatus: u.kyc_status,
   emailVerified: !!u.email_verified_at, phoneVerified: !!u.phone_verified_at, hasPin: !!u.pin_hash, totpEnabled: u.totp_enabled, level: levelOf(u),
 });
-export const levelOf = (u: any) => u.kyc_status === 'approved' ? 2 : u.email_verified_at && u.phone_verified_at ? 1 : 0;
+export const levelOf = (u: any) => u.kyc_status === 'approved' ? 2 : u.email_verified_at ? 1 : 0;
 
 /** Shared password step for customers and administrators, with lockout. */
 export async function passwordLogin(table: 'users' | 'admin_users', email: string, password: string) {
@@ -92,7 +102,7 @@ export function totpRoutes(r: Router, table: 'users' | 'admin_users', who: (req:
 export const authRoutes = Router();
 const r = authRoutes;
 r.post('/register', limit('register', 10, 3600), async (req, res) => {
-  const d = parse(newCustomer, req.body);
+  const d = parse(signUp, req.body);
   const u = await tx(async c => { const u = await createCustomer(c, d); await audit(c, { type: 'customer', id: u.id, ip: req.ip }, 'customer.registered', ['customer', u.id]); return u; });
   await startSession(res, req, pool, 'c', u.id, false);
   res.status(201).json({ ok: true });
@@ -155,14 +165,19 @@ p.get('/me', async (req, res) => {
 });
 const allLevels = () => getSetting('levels');
 p.patch('/me', async (req, res) => {
-  const d = parse(z.object({ firstName: nameRule('First name'), lastName: nameRule('Last name'), dateOfBirth: z.string().regex(/^\d{4}-\d\d-\d\d$/, 'Enter a date').nullable(), address: z.string().max(200).nullable(), city: z.string().max(80).nullable(), country: z.string().max(80).nullable() }), req.body);
-  if (req.user.kyc_status === 'approved' && (d.firstName !== req.user.first_name || d.lastName !== req.user.last_name)) throw conflict('Your name is locked after identity verification. Contact support to change it.');
-  await pool.query('UPDATE customer_profiles SET first_name=$2,last_name=$3,date_of_birth=$4,address=$5,city=$6,country=$7 WHERE user_id=$1', [req.user.id, d.firstName, d.lastName, d.dateOfBirth, d.address, d.city, d.country]);
-  await audit(pool, actor(req), 'customer.profile_updated');
+  const d = parse(z.object({ fullName, phone: phoneRule.nullable() }), req.body), n = d.fullName;
+  if (req.user.kyc_status !== 'none' && req.user.kyc_status !== 'rejected' && (n.firstName !== req.user.first_name || n.lastName !== req.user.last_name)) throw conflict('Your name is locked once your profile is submitted. Contact support to change it.');
+  if (d.phone && await one(pool, 'SELECT 1 FROM users WHERE phone=$1 AND id<>$2', [d.phone, req.user.id])) throw conflict('Another account already uses that phone number.', 'exists');
+  await tx(async c => {
+    await c.query('UPDATE customer_profiles SET first_name=$2,last_name=$3 WHERE user_id=$1', [req.user.id, n.firstName, n.lastName]);
+    await c.query('UPDATE users SET phone_verified_at=CASE WHEN phone IS NOT DISTINCT FROM $2 THEN phone_verified_at END, phone=$2 WHERE id=$1', [req.user.id, d.phone]);
+    await audit(c, actor(req), 'customer.profile_updated');
+  });
   res.json({ ok: true });
 });
 p.post('/verify/:what/send', async (req, res) => {
   const what = parse(z.enum(['email', 'phone']), req.params.what);
+  if (what === 'phone' && !req.user.phone) throw conflict('Add a phone number first.');
   hit('verify:' + req.user.id, 6, 900);
   const demoCode = await tx(c => issueCode(c, req.user, what));
   // Shown on screen only when nothing is really sent; otherwise it would prove nothing.
@@ -207,17 +222,21 @@ p.delete('/security/sessions', async (req, res) => {
   await pool.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, req.session!.token_hash]);
   await audit(pool, actor(req), 'security.sessions_revoked'); res.json({ ok: true });
 });
+/** Second stage of sign-up. Skippable, but requireProfile refuses transactions until it is done. */
 p.post('/kyc', async (req, res) => {
-  const k = await getSetting('kyc');
-  const d = parse(z.object({ documentType: z.string().refine(v => k.documentTypes.includes(v), 'Choose a document type') }), req.body);
-  if (['pending', 'approved'].includes(req.user.kyc_status)) throw conflict('Your identity check is already ' + req.user.kyc_status + '.');
-  if (levelOf(req.user) < 1) throw conflict('Verify your email and phone first.', 'contact_unverified');
-  const prof = await one(pool, 'SELECT * FROM customer_profiles WHERE user_id=$1', [req.user.id]);
-  if (!prof.date_of_birth || !prof.address || !prof.country) throw conflict('Add your date of birth, address and country to your profile first.', 'profile_incomplete');
+  const k = await getSetting('kyc'), today = new Date(), adult = new Date(Date.UTC(today.getUTCFullYear() - 18, today.getUTCMonth(), today.getUTCDate())).toISOString().slice(0, 10);
+  const d = parse(z.object({ country: text(2, 80, 'Country'), address: text(5, 200, 'Address'),
+    dateOfBirth: z.string().refine(isDate, 'Enter your date of birth').refine(v => v >= '1900-01-01' && v <= adult, 'You must be 18 or older'),
+    documentType: z.string().refine(v => k.documentTypes.includes(v), 'Choose a document type'), idFront: z.literal(true, 'Add the front of the test ID'), idBack: z.literal(true, 'Add the back of the test ID'),
+    // 000 is never issued, so a real number is refused before anything is stored.
+    ssn: z.string().regex(/^000-?\d{2}-?\d{4}$/, 'Use a made-up number that starts with 000. Never enter a real SSN here.') }), req.body);
+  if (['pending', 'approved'].includes(req.user.kyc_status)) throw conflict('Your profile is already ' + (req.user.kyc_status === 'pending' ? 'being reviewed.' : 'approved.'));
   await tx(async c => {
-    // The demo never collects real identity documents: the number is generated here.
-    const k = await one(c, 'INSERT INTO kyc_records(user_id,document_type,document_number_enc) VALUES ($1,$2,$3) RETURNING id', [req.user.id, d.documentType, encrypt('TEST-' + refCode(8))]);
-    await c.query(`UPDATE customer_profiles SET kyc_status='pending' WHERE user_id=$1`, [req.user.id]);
+    await lock(c, 'kyc', req.user.id);
+    if (await one(c, `SELECT 1 FROM kyc_records WHERE user_id=$1 AND status='pending'`, [req.user.id])) throw conflict('Your profile is already being reviewed.');
+    // The demo never collects real identity documents: the number is generated here and both sides are drawn from this record.
+    const k = await one(c, 'INSERT INTO kyc_records(user_id,document_type,document_number_enc,test_ssn_last4) VALUES ($1,$2,$3,$4) RETURNING id', [req.user.id, d.documentType, encrypt('TEST-' + refCode(8)), d.ssn.slice(-4)]);
+    await c.query(`UPDATE customer_profiles SET kyc_status='pending', country=$2, address=$3, city=NULL, date_of_birth=$4 WHERE user_id=$1`, [req.user.id, d.country, d.address, d.dateOfBirth]);
     await audit(c, actor(req), 'kyc.submitted', ['kyc', k.id]);
   });
   res.status(201).json({ ok: true });

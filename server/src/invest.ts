@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { lock, many, one, pool, tx, type Db, type Tx } from './db.ts';
-import { actor, amount, customerAuth, idemKey, parse, requirePin, uuid } from './http.ts';
+import { actor, amount, customerAuth, idemKey, parse, requirePin, requireProfile, uuid } from './http.ts';
 import { AppError, bad, conflict, missing } from './errors.ts';
 import { ACC, insertTx, newRef, post, walletCode } from './ledger.ts';
 import { buildSchedule, daysBetween } from './calc.ts';
@@ -74,7 +74,7 @@ r.post('/products/:id/calculate', async (req, res) => {
   checkAmount(p, d.amount);
   res.json({ principal: d.amount, ...buildSchedule(d.amount, p, await businessDate()) });
 });
-r.post('/investments', async (req, res) => {
+r.post('/investments', requireProfile, async (req, res) => {
   const d = parse(z.object({ productId: z.string().uuid(), versionId: z.string().uuid(), amount, acceptTerms: z.literal(true, 'Accept the terms and risks to continue'), pin: z.string() }), req.body);
   const key = idemKey(req), hash = sha256(JSON.stringify(['investment', d.productId, d.versionId, d.amount]));
   if ((await getSetting('kyc')).requiredForInvesting && req.user.kyc_status !== 'approved') throw new AppError(403, 'kyc_required', 'Complete identity verification before you invest.');

@@ -10,6 +10,7 @@ import { Activity, ActivityDetail } from './Activity.tsx';
 import { AddMoney, Receive, Send, Withdraw } from './Money.tsx';
 import { InvestList, Product } from './Invest.tsx';
 import { Portfolio, PortfolioDetail } from './Portfolio.tsx';
+import { Finish, needsProfile } from './Finish.tsx';
 import { Notifications, Profile } from './Profile.tsx';
 export type Me = { user: any; unread: number; kyc: any; levels: any[]; limits: { perTx: number; daily: number } };
 const MeCtx = createContext<{ me: Me; refresh: () => Promise<void>; signOut: () => void }>(null!); export const useMe = () => useContext(MeCtx);
@@ -32,7 +33,7 @@ export function App() {
       <Route path="/send" element={<Send />} /><Route path="/add" element={<AddMoney />} /><Route path="/withdraw" element={<Withdraw />} /><Route path="/receive" element={<Receive />} />
       <Route path="/invest" element={<InvestList />} /><Route path="/invest/:id" element={<Product />} /><Route path="/portfolio" element={<Portfolio />} /><Route path="/portfolio/:id" element={<PortfolioDetail />} />
       <Route path="/profile" element={<Profile />} /><Route path="/notifications" element={<Notifications />} />
-      {['/login', '/register'].map(p => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
+      <Route path="/finish-profile" element={<Finish />} /><Route path="/login" element={<Navigate to="/" replace />} /><Route path="/register" element={<Navigate to={needsProfile(q.data.user) ? '/finish-profile' : '/'} replace />} />
       <Route path="*" element={<Empty title="Page not found" action={<Link className="btn ghost" to="/">Go home</Link>} />} />
     </Routes></main></MeCtx.Provider>;
 }

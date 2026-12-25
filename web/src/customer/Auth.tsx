@@ -7,8 +7,8 @@ import { Art, Button, Check2, ErrorNote, Field, Form, Logo, Notice, useConfig, u
 type Mode = 'login' | 'register' | 'totp' | 'forgot' | 'reset';
 export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }) {
   const cfg = useConfig(), toast = useToast(), a = useAction(), [mode, setMode] = useState<Mode>(start), [agree, setAgree] = useState(false);
-  const [f, set] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', code: '' });
-  const go = (m: Mode) => { a.setError(null); set(x => ({ ...x, code: '', password: '' })); setMode(m); };
+  const [f, set] = useState({ fullName: '', email: '', password: '', confirmPassword: '', code: '' });
+  const go = (m: Mode) => { a.setError(null); set(x => ({ ...x, code: '', password: '', confirmPassword: '' })); setMode(m); };
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) }), fe = a.error?.fields ?? {};
   const submit = () => a.run(async () => {
     if (mode === 'login') { const r = await api('/login', { body: { email: f.email, password: f.password } }); return r.mfaRequired ? go('totp') : done(); }
@@ -30,15 +30,15 @@ export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }
       {mode === 'reset' && <Notice>{cfg.emailLive ? 'If that email has an account, we have sent it a code. Check spam if it does not arrive.' : 'If that email has an account, a code was created. This demo does not send email, so ask an administrator for the code from the message outbox.'}</Notice>}
       <ErrorNote e={a.error} />
       <Form onSubmit={submit}>
-        {mode === 'register' && <div className="two"><Field label="First name" error={fe.firstName}><input autoComplete="given-name" {...bind('firstName')} /></Field><Field label="Last name" error={fe.lastName}><input autoComplete="family-name" {...bind('lastName')} /></Field></div>}
-        {mode !== 'totp' && mode !== 'reset' && <Field label="Email" error={fe.email}><input type="email" autoComplete="email" {...bind('email')} /></Field>}
-        {mode === 'register' && <Field label="Phone number" error={fe.phone}><input type="tel" autoComplete="tel" {...bind('phone')} /></Field>}
+        {mode === 'register' && <Field label="Full name" error={fe.fullName}><input autoComplete="name" {...bind('fullName')} /></Field>}
+        {mode !== 'totp' && mode !== 'reset' && <Field label="Email address" error={fe.email}><input type="email" autoComplete="email" {...bind('email')} /></Field>}
         {(mode === 'totp' || mode === 'reset') && <Field label="6-digit code" error={fe.code}><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...bind('code')} /></Field>}
         {mode !== 'totp' && mode !== 'forgot' && pw}
+        {mode === 'register' && <Field label="Confirm password" error={fe.confirmPassword ?? (f.confirmPassword.length >= f.password.length && f.confirmPassword !== f.password ? 'The passwords do not match' : undefined)}><input type="password" autoComplete="new-password" {...bind('confirmPassword')} /></Field>}
         {mode === 'register' && <Check2 checked={agree} onChange={setAgree}>I understand this is a demo and that no balance shown here is real money.</Check2>}
         <Button type="submit" busy={a.busy} disabled={mode === 'register' && !agree} className="full">{T[1]}</Button>
         {mode === 'login' && browserSupportsWebAuthn() && <Button kind="ghost" onClick={passkey} disabled={a.busy} className="full"><Fingerprint size={18} />Use fingerprint or face</Button>}
       </Form>
-      <p className="auth-alt">{mode === 'login' ? <><button className="link" onClick={() => go('register')}>Create an account</button><button className="link" onClick={() => go('forgot')}>Forgot password?</button></> : <button className="link" onClick={() => go('login')}>Back to sign in</button>}</p>
+      <p className="auth-alt">{mode === 'login' ? <><Link className="link" to="/register">Create an account</Link><button className="link" onClick={() => go('forgot')}>Forgot password?</button></> : mode === 'register' ? <Link className="link" to="/login">Back to sign in</Link> : <button className="link" onClick={() => go('login')}>Back to sign in</button>}</p>
     </div></section></main>;
 }

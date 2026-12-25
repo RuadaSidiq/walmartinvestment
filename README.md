@@ -28,7 +28,7 @@ To develop, run `npm run dev:api` and `npm run dev:web` in two terminals.
 
 1. Open an account in the customer app. Its balance is zero.
 2. In the admin dashboard, open **All customers**, choose the new person and **Send demo funds**. The demo treasury starts at $50 billion.
-3. As the customer: verify email and phone, create a PIN, submit the test document. Approve it under **Identity checks**.
+3. As the customer: verify email, create a PIN and finish the profile with made-up details. Approve it under **Identity checks**.
 4. Send money, then invest in a product.
 5. In **Returns and payouts**, use **Move demo clock** to reach maturity, then approve, fund and release the payout.
 

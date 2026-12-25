@@ -26,6 +26,11 @@ Problems found and fixed here:
 ## Phase 7: Email and server setup
 Account and transfer emails through Resend, with retries and no duplicates. Names can no longer contain links, because they appear in emails to other people. Docker setup with PostgreSQL and automatic HTTPS, rehearsed locally including first-time data and backup.
 
+## Phase 8: Two-stage sign-up
+Opening an account asks for full name, email, password and its confirmation. A second stage takes country, address, date of birth, ID front and back, and SSN. It can be skipped, but the server refuses deposits, transfers, withdrawals and investments until it is submitted. Receiving money still works. Phone is now optional, so verifying email alone reaches the second level.
+
+The ID is drawn by the app, with no upload. The SSN must start with 000, which is never issued: a real one is stopped in the browser, refused by the server, and only the last four digits of the made-up one are kept.
+
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The demo label cannot be turned off either.
 - **Currency:** US dollars, one currency, also set in `brand.ts`.

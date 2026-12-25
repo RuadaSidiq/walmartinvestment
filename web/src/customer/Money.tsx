@@ -6,6 +6,7 @@ import { amountError, Button, Check2, ErrorNote, Field, Form, Loaded, MoneyInput
 import { cents, money } from '../shared/format.ts';
 import { TxDetails } from './Activity.tsx';
 import { useMe } from './App.tsx';
+import { NeedProfile, needsProfile } from './Finish.tsx';
 export const NeedPin = () => <Notice tone="warn" action={<Link className="btn small ghost" to="/profile#security">Create PIN</Link>}>You need a transaction PIN before you can authorise payments.</Notice>;
 export function Flow({ title, step, of, back, children }: { title: string; step?: number; of?: number; back?: () => void; children: ReactNode }) {
   return <div className="stack slim"><div className="flow-head">{back && <button className="icon-btn" aria-label="Back" onClick={back}><ArrowLeft size={20} /></button>}<h1>{title}</h1></div>
@@ -28,7 +29,8 @@ function Payment({ withdraw }: { withdraw?: boolean }) {
   const resolve = (m = method, acc = account, inst = institution) => a.run(async () => { setTo(await api('/transfers/resolve', { body: { method: m, account: acc, institution: inst } })); setStep(2); });
   const getQuote = () => { const c = cents(amt); if (c) a.run(async () => { setQuote(await api('/fees/quote', { body: { kind, amount: c } })); setKey(newKey()); setPin(''); setStep(3); }); };
   const pay = (confirmDuplicate = false) => a.run(async () => { const b = { method, account: to.account, institution: to.institution, amount: quote.amount, pin, confirmDuplicate }; setRes(await api(withdraw ? '/withdrawals' : '/transfers', { key, body: withdraw ? b : { ...b, note, saveAs: save ? label || to.name : '' } })); });
-  if (withdraw && me.user.kycStatus !== 'approved') return <Flow title="Withdraw"><Notice tone="warn" action={<Link className="btn small ghost" to="/profile#identity">{me.user.kycStatus === 'pending' ? 'View status' : 'Verify'}</Link>}>Withdrawals open once your identity check is approved.</Notice></Flow>;
+  if (needsProfile(me.user)) return <Flow title={noun}><NeedProfile next={withdraw ? '/withdraw' : '/send'} /></Flow>;
+  if (withdraw && me.user.kycStatus !== 'approved') return <Flow title="Withdraw"><Notice tone="warn" action={<Link className="btn small ghost" to="/profile#identity">View status</Link>}>Withdrawals open once your profile is approved.</Notice></Flow>;
   return <Flow title={noun} step={step} of={3} back={step > 1 ? () => { a.setError(null); setStep(step - 1); } : undefined}>{!me.user.hasPin && <NeedPin />}<Loaded q={opt}>{o => <>
     {step === 1 && <><div className="methods">{(Object.keys(M) as Method[]).filter(m => !(withdraw && m === 'internal')).map(m => { const [l, s] = M[m], off = !o.methods[withdraw ? 'withdrawal' : 'transfer_' + m]; return <button type="button" key={m} disabled={off} aria-pressed={method === m} onClick={() => { setMethod(m); setInst(o.institutions[m]?.[0] ?? ''); setAccount(''); a.setError(null); }}><b>{l}</b><small>{off ? 'Unavailable' : s}</small></button>; })}</div>
       {method && <Form onSubmit={() => resolve()}>{method !== 'internal' && <Field label={method === 'bank' ? 'Bank' : 'Provider'}><select value={institution} onChange={e => setInst(e.target.value)}>{o.institutions[method].map((x: string) => <option key={x}>{x}</option>)}</select></Field>}
@@ -46,12 +48,13 @@ function Payment({ withdraw }: { withdraw?: boolean }) {
 export const Send = () => <Payment key="s" />;
 export const Withdraw = () => <Payment key="w" withdraw />;
 export function AddMoney() {
-  const [sp] = useSearchParams(), nav = useNavigate(), a = useAction(), resume = useApi(sp.get('resume') ? '/transactions/' + sp.get('resume') : null);
+  const { me } = useMe(), [sp] = useSearchParams(), nav = useNavigate(), a = useAction(), resume = useApi(sp.get('resume') ? '/transactions/' + sp.get('resume') : null);
   const [method, setMethod] = useState('momo'), [amt, setAmt] = useState(''), [key, setKey] = useState(newKey), [made, setMade] = useState<any>(null), t = made ?? resume.data;
   if (resume.loading && !t) return <div className="center-page"><Spinner /></div>;
   if (t && t.status !== 'pending') return <Flow title={t.status === 'completed' ? 'Money added' : 'Deposit failed'}><TxDetails t={t} /><Link className="btn primary full" to="/">Home</Link></Flow>;
   const finish = (outcome: string) => a.run(async () => setMade(await api(`/deposits/${t.id}/sandbox`, { body: { outcome } })));
   if (t) return <Flow title="Sandbox checkout" step={2} of={2}><Notice>This page stands in for a payment provider. No card or account is charged.</Notice><Rows items={[['Amount', money(t.amount)], ['Reference', t.reference]]} /><ErrorNote e={a.error} /><Button busy={a.busy} onClick={() => finish('success')}>Simulate successful payment</Button><Button kind="ghost" disabled={a.busy} onClick={() => finish('failed')}>Simulate failed payment</Button></Flow>;
+  if (needsProfile(me.user)) return <Flow title="Add money"><NeedProfile next="/add" /></Flow>;
   return <Flow title="Add money" step={1} of={2} back={() => nav('/')}><Form onSubmit={() => a.run(async () => setMade(await api('/deposits', { key, body: { method, amount: cents(amt) } })))}>
     <Field label="Amount" error={a.error?.fields.amount ?? amountError(amt)}><MoneyInput big autoFocus value={amt} onChange={v => { setAmt(v); setKey(newKey()); }} /></Field><Field label="Pay with"><select value={method} onChange={e => { setMethod(e.target.value); setKey(newKey()); }}><option value="momo">Mobile money (sandbox)</option><option value="bank">Bank (sandbox)</option></select></Field>
     <ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={!cents(amt)}>Continue</Button></Form></Flow>;

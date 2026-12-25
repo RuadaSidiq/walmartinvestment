@@ -56,8 +56,8 @@ for (const [i, [firstName, lastName, level]] of people.entries()) {
   users.push(await tx(async c => {
     const u = await createCustomer(c, { firstName, lastName, email: `${firstName.toLowerCase()}@demo.crestfield.example`, phone: `+0005550${100 + i}`, password: customerPw }, true);
     await c.query(`UPDATE users SET pin_hash=$2, created_at=now()-make_interval(days=>$3), email_verified_at=CASE WHEN $4>0 THEN now() END, phone_verified_at=CASE WHEN $4>0 THEN now() END WHERE id=$1`, [u.id, await hashSecret(pin), joined, level]);
-    await c.query(`UPDATE customer_profiles SET date_of_birth='1990-01-01', address='1 Demo Street', city='Demo City', country='Demoland', kyc_status=$2 WHERE user_id=$1`, [u.id, level === 2 ? 'approved' : firstName === 'Marcus' ? 'pending' : 'none']);
-    if (level === 2 || firstName === 'Marcus') await c.query(`INSERT INTO kyc_records(user_id,document_type,document_number_enc,status,reviewed_by,reviewed_at) VALUES ($1,'National ID',$2,$3,$4,$5)`, [u.id, encrypt('TEST-' + refCode(8)), level === 2 ? 'approved' : 'pending', level === 2 ? admins.compliance : null, level === 2 ? new Date() : null]);
+    await c.query(`UPDATE customer_profiles SET date_of_birth=CASE WHEN $2='none' THEN NULL ELSE date '1990-01-01' END, address=CASE WHEN $2='none' THEN NULL ELSE '1 Demo Street, Demo City' END, country=CASE WHEN $2='none' THEN NULL ELSE 'Demoland' END, kyc_status=$2 WHERE user_id=$1`, [u.id, level === 2 ? 'approved' : level === 1 ? 'pending' : 'none']);
+    if (level) await c.query(`INSERT INTO kyc_records(user_id,document_type,document_number_enc,status,reviewed_by,reviewed_at,test_ssn_last4) VALUES ($1,'National ID',$2,$3,$4,$5,'1234')`, [u.id, encrypt('TEST-' + refCode(8)), level === 2 ? 'approved' : 'pending', level === 2 ? admins.compliance : null, level === 2 ? new Date() : null]);
     return { ...u, first_name: firstName, last_name: lastName, joined, level };
   }));
 }

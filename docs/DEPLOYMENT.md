@@ -1,6 +1,8 @@
 # Deployment preparation
 
-Nothing has been deployed. This is what a demo server needs.
+Nothing has been deployed. The chosen address is `bbwallet.site`: a parked domain with no website or mail. It still needs a server, and verification in Resend before email can be sent from it.
+
+DNS for the site: point the `@` A record at the server; `www` already follows it. The domain currently declares that it sends no mail, which does not affect Resend's own records on its `send` subdomain and DKIM name.
 
 ## Requirements
 
