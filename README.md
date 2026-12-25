@@ -2,7 +2,7 @@
 
 A working build of a wallet and investment platform: a mobile-first customer app, a separate admin dashboard, and a ledger-based backend.
 
-**No real money moves.** Payments go to a built-in sandbox, SMS is only recorded, email is sent only if you add a Resend key, and identity documents are generated test files. Every screen, receipt and export says so.
+No bank or payment provider is connected, so money cannot come in or go out. Balances come from the opening treasury. Email is sent only with a Resend key, and text messages are only recorded.
 
 ## Run it
 

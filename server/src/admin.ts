@@ -17,7 +17,8 @@ import { approvePayout, releasePayout, runReturns } from './returns.ts';
 import { buildSchedule } from './calc.ts';
 import { ledgerHealth, REPORTS, runReport } from './reports.ts';
 import { cell, reportPdf, statementPdf } from './pdf.ts';
-import { accessChange, readiness, requireTeamOnly } from './access.ts';
+import { phoneKey } from './phone.ts';
+import { requireDemo, SWITCHES } from './access.ts';
 
 export const adminRoutes = Router();
 const r = adminRoutes;
@@ -75,7 +76,7 @@ const mask = (u: any, see: boolean) => see ? u : { ...u, email: u.email.replace(
 const CUSTOMER = 'users u JOIN customer_profiles p ON p.user_id=u.id JOIN wallets w ON w.user_id=u.id JOIN ledger_accounts a ON a.id=w.ledger_account_id';
 r.get('/customers', can('customers.view'), async (req, res) => {
   const w = new Where(), q = req.query;
-  if (q.q) w.add(`(p.first_name||' '||p.last_name ILIKE ? OR p.account_number ILIKE ? OR u.email = lower(?) OR u.phone = ?)`, like(q.q), like(q.q), String(q.q).trim(), String(q.q).trim());
+  if (q.q) w.add(`(p.first_name||' '||p.last_name ILIKE ? OR p.account_number ILIKE ? OR u.email = lower(?) OR u.phone = ?)`, like(q.q), like(q.q), String(q.q).trim(), phoneKey(String(q.q)));
   if (q.status) w.add('u.status=?', q.status);
   if (q.kyc) w.add('p.kyc_status=?', q.kyc);
   const out = await page(req, 'u.id, u.email, u.phone, u.status, u.is_demo AS is_sample, u.created_at, p.first_name, p.last_name, p.photo, p.restrictions, p.account_number, p.kyc_status, a.balance', CUSTOMER, w, 'u.created_at DESC');
@@ -87,16 +88,17 @@ r.get('/customers/:id', can('customers.view'), async (req, res) => {
     greatest(u.locked_until, u.pin_locked_until) > now() locked, (SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>now()) devices,
     ${see ? 'p.address, p.date_of_birth,' : ''} a.balance, a.id account_id FROM ${CUSTOMER} WHERE u.id=$1`, [id]);
   if (!u) throw missing('Customer not found.');
-  const [kyc, tx, entries, inv, activity, flags, notes] = await Promise.all([
+  const [kyc, tx, entries, inv, activity, flags, notes, files] = await Promise.all([
     many(pool, 'SELECT * FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC', [id]),
     many(pool, 'SELECT * FROM transactions WHERE user_id=$1 OR counterparty_user_id=$1 ORDER BY created_at DESC LIMIT 50', [id]),
     many(pool, 'SELECT e.id, e.side, e.amount, e.balance_after, j.description, j.created_at, t.reference FROM ledger_entries e JOIN ledger_journals j ON j.id=e.journal_id LEFT JOIN transactions t ON t.id=j.transaction_id WHERE e.account_id=$1 ORDER BY e.id DESC LIMIT 50', [u.account_id]),
     many(pool, `SELECT ${INVESTMENT} FROM ${INVESTMENT_FROM} WHERE i.user_id=$1 ORDER BY i.created_at DESC`, [id]),
     many(pool, `SELECT id, action, details, created_at, ip FROM audit_logs WHERE actor_id=$1 OR (entity_type='customer' AND entity_id=$1::text) ORDER BY id DESC LIMIT 50`, [id]),
     many(pool, 'SELECT * FROM fraud_flags WHERE user_id=$1 ORDER BY id DESC', [id]),
-    many(pool, 'SELECT n.id, n.body, n.created_at, a.name who FROM customer_notes n JOIN admin_users a ON a.id=n.admin_id WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 50', [id])]);
+    many(pool, 'SELECT n.id, n.body, n.created_at, a.name who FROM customer_notes n JOIN admin_users a ON a.id=n.admin_id WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 50', [id]),
+    many(pool, 'SELECT id, kyc_id, side FROM identity_files WHERE user_id=$1 ORDER BY side DESC', [id])]);
   if (see) await audit(pool, actor(req), 'customer.sensitive_viewed', ['customer', id]);
-  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, document_number_enc: undefined, document_number: see ? k.document_number_enc && decrypt(k.document_number_enc) : '••••', test_ssn_last4: see ? k.test_ssn_last4 : null })), transactions: tx, entries, investments: inv, activity, flags, notes, limits: await limitsFor(u), levelName: (await getSetting('levels'))[levelOf(u)].name });
+  res.json({ customer: mask(u, see), kyc: kyc.map(k => ({ ...k, ssn_enc: undefined, ssn_last4: see ? k.ssn_last4 : null, files: see ? files.filter(f => f.kyc_id === k.id) : [], document_number_enc: undefined, document_number: see ? k.document_number_enc && decrypt(k.document_number_enc) : '••••', test_ssn_last4: see ? k.test_ssn_last4 : null })), transactions: tx, entries, investments: inv, activity, flags, notes, limits: await limitsFor(u), levelName: (await getSetting('levels'))[levelOf(u)].name });
 });
 r.post('/customers/:id/status', can('customers.manage'), async (req, res) => {
   const id = uuid(req.params.id), d = parse(z.object({ status: z.enum(['active', 'suspended']), reason: text(5, 300, 'Reason') }), req.body);
@@ -184,10 +186,15 @@ r.post('/customers/:id/notes', can('customers.manage'), async (req, res) => {
   await pool.query('INSERT INTO customer_notes(user_id,admin_id,body) VALUES ($1,$2,$3)', [id, req.admin.id, d.body]);
   await audit(pool, actor(req), 'customer.note_added', ['customer', id]); res.status(201).json({ ok: true });
 });
+r.get('/customers/:id/files/:file', can('customers.sensitive'), async (req, res) => {
+  const id = uuid(req.params.id), f = await one(pool, 'SELECT side, data_enc FROM identity_files WHERE id=$1 AND user_id=$2', [uuid(req.params.file), id]); if (!f) throw missing();
+  await audit(pool, actor(req), 'customer.id_viewed', ['customer', id], { side: f.side });
+  res.type('image/jpeg').send(Buffer.from(decrypt(f.data_enc), 'base64'));
+});
 /** Everyone who signed up and cannot transact yet, whether or not they have filled in their profile. */
 r.get('/kyc', can('kyc.review'), async (req, res) => {
   const s = String(req.query.status || 'waiting'), w = new Where().add('p.kyc_status = ANY(?)', s === 'waiting' ? ['pending', 'none'] : [s]); w.add('NOT u.is_demo AND u.status=?', 'active');
-  res.json(await page(req, `u.id, u.email, u.phone, u.created_at, p.first_name, p.last_name, p.photo, p.kyc_status, p.date_of_birth, p.address, p.city, p.country`, 'users u JOIN customer_profiles p ON p.user_id=u.id', w, `(p.kyc_status='pending') DESC, u.created_at DESC`));
+  res.json(await page(req, `u.id, u.email, u.phone, u.created_at, p.first_name, p.last_name, p.photo, p.kyc_status, p.date_of_birth, p.address, p.city, p.country, (SELECT k.ssn_last4 IS NOT NULL OR EXISTS (SELECT 1 FROM identity_files f WHERE f.kyc_id=k.id) FROM kyc_records k WHERE k.user_id=u.id ORDER BY k.created_at DESC LIMIT 1) has_id`, 'users u JOIN customer_profiles p ON p.user_id=u.id', w, `(p.kyc_status='pending') DESC, u.created_at DESC`));
 });
 r.post('/kyc/:id/decide', can('kyc.review'), async (req, res) => {
   const d = parse(z.object({ approve: z.boolean(), reason: z.string().trim().max(300).default('') }), req.body), id = uuid(req.params.id);
@@ -226,7 +233,7 @@ r.get('/treasury', can('treasury.view'), async (_req, res) => res.json({
   recent: await many(pool, `SELECT t.id, t.reference, t.type, t.amount, t.created_at, t.metadata->>'note' note, a.name admin, p.first_name||' '||p.last_name customer FROM transactions t LEFT JOIN admin_users a ON a.id=t.created_by_admin LEFT JOIN customer_profiles p ON p.user_id=t.user_id WHERE t.type IN ('treasury_credit','treasury_debit','pool_funding','opening','treasury_topup') ORDER BY t.created_at DESC LIMIT 50`),
 }));
 r.post('/treasury/topup', can('treasury.topup'), async (req, res) => {
-  await requireTeamOnly(); // after that, money can only come from a payment provider
+  await requireDemo(); // after that, money can only come from a payment provider
   const d = parse(z.object({ amount, reason }), req.body), reference = 'CF-TOP-' + sha256(req.admin.id + idemKey(req)).slice(0, 12).toUpperCase();
   const balance = await tx(async c => {
     await lock(c, 'adj', reference);
@@ -546,15 +553,11 @@ r.put('/templates/:kind', can('settings.manage'), async (req, res) => {
   await pool.query('INSERT INTO notification_templates(kind,title,body,email,sms) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (kind) DO UPDATE SET title=$2,body=$3,email=$4,sms=$5', [kind, d.title, d.body, d.email, d.sms]);
   await audit(pool, actor(req), 'template.changed', ['template', kind], d); res.json({ ok: true });
 });
-r.get('/access', can('settings.view'), async (req, res) => { const { code, ...a } = await getSetting('access'); res.json({ ...a, code: req.perms!.has('customers.manage') ? code : null, checks: await readiness() }); });
-r.post('/access', can('access.change'), async (req, res) => {
-  const d = parse(accessChange, req.body);
-  await tx(async c => {
-    await lock(c, 'setting', 'access');
-    const left = d.teamOnly ? [] : (await readiness(c)).filter(x => !x.ok);
-    if (left.length) throw conflict('Still to do first: ' + left.map(x => x.label.toLowerCase()).join('; ') + '.', 'not_ready');
-    await putSetting(c, 'access', { ...d, code: (await getSetting('access', c)).code || refCode(8) }, req.admin.id); await audit(c, actor(req), d.teamOnly ? 'access.team_only' : 'access.opened', ['setting', 'access'], d);
-  });
+r.get('/access', can('settings.view'), async (req, res) => { const { code, ...on } = await getSetting('access'); res.json({ on, code: req.perms!.has('customers.manage') ? code : null }); });
+r.post('/access', can('settings.manage', 'access.change'), async (req, res) => {
+  const d = parse(z.object({ key: z.enum(SWITCHES), on: z.boolean() }), req.body);
+  if (!req.perms!.has(d.key === 'demo' ? 'access.change' : 'settings.manage')) throw denied();
+  await tx(async c => { await lock(c, 'setting', 'access'); const a = await getSetting('access', c); await putSetting(c, 'access', { ...a, code: a.code || refCode(8), [d.key]: d.on }, req.admin.id); await audit(c, actor(req), d.on ? 'switch.turned_on' : 'switch.turned_off', ['setting', 'access'], { switch: d.key }); });
   res.json({ ok: true });
 });
 /** The old code and every link that holds it stop working. Accounts already opened stay. */
@@ -579,7 +582,7 @@ r.post('/support/:id/answer', can('support.answer'), async (req, res) => {
   res.json({ ok: true });
 });
 r.post('/business-date', can('settings.manage'), async (req, res) => {
-  await requireTeamOnly();
+  await requireDemo();
   const d = parse(z.object({ days: z.number().int().min(1).max(400) }), req.body);
   await tx(async c => { await lock(c, 'setting', 'clock'); const s = await getSetting('clock', c); await putSetting(c, 'clock', { offsetDays: s.offsetDays + d.days }, req.admin.id); await audit(c, actor(req), 'business_date.advanced', undefined, d); });
   res.json(await runReturns(actor(req)));

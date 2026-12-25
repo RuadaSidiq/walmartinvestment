@@ -73,6 +73,6 @@ Back up at least daily, copy dumps off the server, and rehearse a restore monthl
 
 ## Before any real money
 
-**To go live**, a developer adds a payment adapter and an identity provider in `server/src/provider.ts` and marks each in `LIVE`, on a new empty database without the opening treasury in `baseline.ts`. Then a Super Administrator turns demo mode off in Settings, which opens sign-up to everyone. No wording has to change.
+**To go live**, a developer adds a payment adapter in `server/src/provider.ts`, points the provider's callback at `/api/webhooks/payments`, and connects an identity provider. An administrator then turns on Bank, Mobile money, Social Security number and Photo of ID in Settings, Switches, and turns demo mode off. The switches do not check any of this. Start on a new empty database, without the opening treasury in `baseline.ts`, so every balance is backed by money in a bank.
 
 The platform must not take real payments or investments as it stands. First: the regulatory authorisations for payments and for offering investments in each country, provider and custody agreements, real identity and sanctions checks, legal review of product terms, an independent security test, shared rate limiting, monitoring and on-call cover, and tested disaster recovery.

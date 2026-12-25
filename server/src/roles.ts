@@ -11,7 +11,7 @@ export const PERMISSIONS: Record<string, string> = {
   'treasury.send': 'Send funds to customers and prepare adjustments',
   'treasury.approve': 'Approve large treasury movements prepared by someone else',
   'treasury.topup': 'Add money to the treasury',
-  'access.change': 'Open sign-up to the public or keep it for the team',
+  'access.change': 'Use the launch switch',
   'transactions.view': 'View all transactions',
   'transactions.reconcile': 'Reconcile external payments',
   'products.view': 'View investment products',
@@ -36,7 +36,7 @@ const all = Object.keys(PERMISSIONS), views = all.filter(p => p.endsWith('.view'
 export const ROLES: Record<string, [string, string, string[]]> = {
   super_admin: ['Super Administrator', 'Full control of the platform', all],
   // Cannot add to the treasury or open sign-up to the public, and admin.ts stops it touching the two top roles.
-  sub_super_admin: ['Sub Super Administrator', 'Full control, except opening sign-up to the public, adding to the treasury and managing Super and Sub Super Administrators', all.filter(p => !['treasury.topup', 'access.change'].includes(p))],
+  sub_super_admin: ['Sub Super Administrator', 'Full control, except using the launch switch, adding to the treasury and managing Super and Sub Super Administrators', all.filter(p => !['treasury.topup', 'access.change'].includes(p))],
   finance: ['Finance Administrator', 'Treasury, payments, payouts and reports', ['overview.view', 'customers.view', 'treasury.view', 'treasury.send', 'treasury.approve', 'transactions.view', 'transactions.reconcile', 'products.view', 'investments.view', 'returns.view', 'returns.calculate', 'returns.fund', 'payouts.approve', 'payouts.release', 'reports.view', 'reports.export']],
   investment_manager: ['Investment Manager', 'Products, applications and returns', ['overview.view', 'customers.view', 'products.view', 'products.manage', 'products.publish', 'investments.view', 'investments.approve', 'returns.view', 'returns.calculate', 'payouts.approve', 'reports.view']],
   support: ['Customer Support', 'Help customers with read-only access', ['support.answer', 'overview.view', 'customers.view', 'transactions.view', 'products.view', 'investments.view']],

@@ -17,7 +17,7 @@ import { Profile } from './Profile.tsx';
 import { Welcome } from './Welcome.tsx';
 import { Support } from './Support.tsx';
 import { Banner, Notifications } from './Notices.tsx';
-export type Me = { user: any; unread: number; kyc: any; levels: any[]; limits: { perTx: number; daily: number; sendsPerDay: number; withdrawTx: number; withdrawDaily: number; maxBalance: number } };
+export type Me = { ask: { phone: boolean; address: boolean; dateOfBirth: boolean; ssn: boolean; idDocument: boolean }; user: any; unread: number; kyc: any; levels: any[]; limits: { perTx: number; daily: number; sendsPerDay: number; withdrawTx: number; withdrawDaily: number; maxBalance: number } };
 const MeCtx = createContext<{ me: Me; refresh: () => Promise<void>; signOut: () => void; news: number }>(null!); export const useMe = () => useContext(MeCtx);
 /** Reloads a screen when something new happened to the account. */
 export function useNews(reload: () => void) { const { news } = useMe(), first = useRef(news); useEffect(() => { if (news !== first.current) reload(); }, [news]); }

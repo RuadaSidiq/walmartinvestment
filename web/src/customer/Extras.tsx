@@ -4,6 +4,13 @@ import { api, useAction } from '../shared/api.ts';
 import { Avatar, Button, Check2, ErrorNote, Field, Form, Modal, Notice, PinInput, useConfig, useToast, Password } from '../shared/ui.tsx';
 import { useMe } from './App.tsx';
 import { isApple, isInstalled, pushOff, pushOn, pushState, useInstall } from './pwa.ts';
+/** An ID stays whole and readable, only smaller. */
+export async function shrinkPage(file: File) {
+  const img = await createImageBitmap(file).catch(() => { throw new Error('That picture could not be opened. Try a JPEG or PNG.'); }), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); img.close();
+  for (const q of [.86, .7, .5, .35]) { const d = c.toDataURL('image/jpeg', q).split(',')[1]; if (d.length < 1_200_000) return d; }
+  throw new Error('That picture is too detailed. Try another one.');
+}
 /** Crops to a square, shrinks and re-encodes on the phone, so the original picture never leaves it. */
 async function shrink(file: File) {
   const img = await createImageBitmap(file).catch(() => { throw new Error('That picture could not be opened. Try a JPEG or PNG.'); }), side = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = 320;

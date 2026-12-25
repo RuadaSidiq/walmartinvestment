@@ -55,6 +55,11 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - **Notices:** a new email design with the person, the amount and the details; a banner in the app; the sender's picture on phone notifications. All money movements are emailed.
 - **Support:** a page in the app, messages in the admin with answers, and contact details set in Settings. The email sender, footer, and bank names are set there too.
 
+## Phase 13: Switches
+- Demo mode, invite code, bank, mobile money, and each detail asked in the profile (phone, address, date of birth, SSN, ID photos) are switches in Settings with no conditions.
+- Nobody can add or withdraw money while no bank is connected, and the screens say so. The old button that completed a deposit by itself is gone, and so is the timer that completed withdrawals.
+- Sign-up asks for name, email and password. The phone number moved to the profile and needs no country code.
+
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The test notice cannot be turned off either.
 - **Currency:** US dollars, one currency, also set in `brand.ts`.

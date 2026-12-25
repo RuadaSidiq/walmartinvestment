@@ -54,9 +54,9 @@ const users: any[] = [];
 for (const [i, [firstName, lastName, level]] of people.entries()) {
   const joined = 28 - i * 3;
   users.push(await tx(async c => {
-    const u = await createCustomer(c, { firstName, lastName, email: `${firstName.toLowerCase()}@crestfield.example`, phone: `+0005550${100 + i}`, password: customerPw }, true);
+    const u = await createCustomer(c, { firstName, lastName, email: `${firstName.toLowerCase()}@crestfield.example`, phone: `+12025550${100 + i}`, password: customerPw }, true);
     await c.query(`UPDATE users SET pin_hash=$2, created_at=now()-make_interval(days=>$3), email_verified_at=CASE WHEN $4>0 THEN now() END, phone_verified_at=CASE WHEN $4>0 THEN now() END WHERE id=$1`, [u.id, await hashSecret(pin), joined, level]);
-    await c.query(`UPDATE customer_profiles SET photo=$3, date_of_birth=CASE WHEN $2='none' THEN NULL ELSE date '1990-01-01' END, address=CASE WHEN $2='none' THEN NULL ELSE '12 Palm Street, Accra' END, country=CASE WHEN $2='none' THEN NULL ELSE 'Ghana' END, kyc_status=$2 WHERE user_id=$1`, [u.id, level === 2 ? 'approved' : level === 1 ? 'pending' : 'none', `/people/${firstName.toLowerCase()}.svg`]);
+    await c.query(`UPDATE customer_profiles SET photo=$3, date_of_birth=CASE WHEN $2='none' THEN NULL ELSE date '1990-01-01' END, address=CASE WHEN $2='none' THEN NULL ELSE '12 Palm Street, Washington, DC' END, country=CASE WHEN $2='none' THEN NULL ELSE 'United States' END, kyc_status=$2 WHERE user_id=$1`, [u.id, level === 2 ? 'approved' : level === 1 ? 'pending' : 'none', `/people/${firstName.toLowerCase()}.svg`]);
     if (level) await c.query(`INSERT INTO kyc_records(user_id,document_type,document_number_enc,status,reviewed_by,reviewed_at,test_ssn_last4) VALUES ($1,'National ID',$2,$3,$4,$5,'1234')`, [u.id, encrypt('TEST-' + refCode(8)), level === 2 ? 'approved' : 'pending', level === 2 ? admins.compliance : null, level === 2 ? new Date() : null]);
     return { ...u, first_name: firstName, last_name: lastName, joined, level };
   }));

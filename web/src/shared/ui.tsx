@@ -4,7 +4,7 @@ import type { ApiError, Load } from './api.ts';
 import { api } from './api.ts';
 import { cents, nice, setSymbol } from './format.ts';
 
-export type Config = { brand: string; teamOnly: boolean; currency: { symbol: string }; branding: { primary: string; accent: string; logoId: string | null; tagline: string }; support: any; emailLive: boolean; maintenance: string | null };
+export type Config = { brand: string; invite: boolean; currency: { symbol: string }; branding: { primary: string; accent: string; logoId: string | null; tagline: string }; support: any; emailLive: boolean; maintenance: string | null };
 const Ctx = createContext<Config>(null!); export const useConfig = () => useContext(Ctx);
 const ToastCtx = createContext<(m: string) => void>(() => {}); export const useToast = () => useContext(ToastCtx);
 const readable = (hex: string) => { const [r, g, b] = [1, 3, 5].map(i => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b > .3 ? '#14241b' : '#ffffff'; };

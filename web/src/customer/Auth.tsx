@@ -7,7 +7,7 @@ import { Art, Button, ErrorNote, Field, Form, Logo, Notice, useConfig, useToast,
 type Mode = 'login' | 'register' | 'totp' | 'forgot' | 'reset';
 export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }) {
   const cfg = useConfig(), toast = useToast(), a = useAction(), [mode, setMode] = useState<Mode>(start);
-  const [f, set] = useState({ fullName: '', email: '', phone: '', password: '', confirmPassword: '', code: '', teamCode: new URLSearchParams(location.search).get('code') ?? '' });
+  const [f, set] = useState({ fullName: '', email: '', password: '', confirmPassword: '', code: '', inviteCode: new URLSearchParams(location.search).get('code') ?? '' });
   const go = (m: Mode) => { a.setError(null); set(x => ({ ...x, code: '', password: '', confirmPassword: '' })); setMode(m); };
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) }), fe = a.error?.fields ?? {};
   const submit = () => a.run(async () => {
@@ -31,11 +31,10 @@ export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }
       <Form onSubmit={submit}>
         {mode === 'register' && <Field label="Full name" error={fe.fullName}><input autoComplete="name" {...bind('fullName')} /></Field>}
         {mode !== 'totp' && mode !== 'reset' && <Field label="Email address" error={fe.email}><input type="email" autoComplete="email" {...bind('email')} /></Field>}
-        {mode === 'register' && <Field label="Phone number" error={fe.phone} hint="Include your country code, such as +233"><input type="tel" autoComplete="tel" {...bind('phone')} /></Field>}
         {(mode === 'totp' || mode === 'reset') && <Field label="6-digit code" error={fe.code}><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...bind('code')} /></Field>}
         {mode !== 'totp' && mode !== 'forgot' && pw}
         {mode === 'register' && <Field label="Confirm password" error={fe.confirmPassword ?? (f.confirmPassword.length >= f.password.length && f.confirmPassword !== f.password ? 'The passwords do not match' : undefined)}><Password autoComplete="new-password" {...bind('confirmPassword')} /></Field>}
-        {mode === 'register' && cfg.teamOnly && <Field label="Team code" error={fe.teamCode} hint="From the person who invited you"><input autoCapitalize="characters" autoComplete="off" spellCheck={false} {...bind('teamCode')} /></Field>}
+        {mode === 'register' && cfg.invite && <Field label="Invite code" error={fe.inviteCode} hint="From the person who invited you"><input autoCapitalize="characters" autoComplete="off" spellCheck={false} {...bind('inviteCode')} /></Field>}
         <Button type="submit" busy={a.busy} className="full">{T[1]}</Button>
         {mode === 'login' && browserSupportsWebAuthn() && <Button kind="ghost" onClick={passkey} disabled={a.busy} className="full"><Fingerprint size={18} />Use fingerprint or face</Button>}
       </Form>

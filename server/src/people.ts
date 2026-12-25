@@ -5,6 +5,7 @@ import { many, one, pool, tx } from './db.ts';
 import { actor, customerAuth, hit, parse, requireProfile, uuid } from './http.ts';
 import { AppError, bad } from './errors.ts';
 import { audit } from './audit.ts';
+import { phoneKey } from './phone.ts';
 // Only a name, a picture and the end of the account number ever leave here.
 const PERSON = `u.id, p.first_name||' '||p.last_name AS name, p.photo, p.kyc_status='approved' AS verified, right(p.account_number,4) AS tail`;
 const FROM = 'users u JOIN customer_profiles p ON p.user_id=u.id';
@@ -18,7 +19,7 @@ export async function findPerson(me: string, where: string, value: string) {
   return u;
 }
 /** Re-writes a JPEG without its metadata, which can hold the place a photo was taken. */
-export function cleanJpeg(b: Buffer) {
+export function cleanJpeg(b: Buffer, max = 1024) {
   const no = () => bad('Use a JPEG picture.');
   if (b[0] !== 0xff || b[1] !== 0xd8) throw no();
   const keep = [b.subarray(0, 2)]; let i = 2, sized = false;
@@ -26,7 +27,7 @@ export function cleanJpeg(b: Buffer) {
     if (i + 4 > b.length || b[i] !== 0xff) throw no();
     const m = b[i + 1], len = b.readUInt16BE(i + 2), end = i + 2 + len;
     if (len < 2 || end > b.length) throw no();
-    if (m >= 0xc0 && m <= 0xc2) { if (len < 8 || b.readUInt16BE(i + 5) > 1024 || b.readUInt16BE(i + 7) > 1024) throw bad('Use a smaller picture.'); sized = true; }
+    if (m >= 0xc0 && m <= 0xc2) { if (len < 8 || b.readUInt16BE(i + 5) > max || b.readUInt16BE(i + 7) > max) throw bad('Use a smaller picture.'); sized = true; }
     if (m === 0xda) break;
     if (!((m >= 0xe0 && m <= 0xef) || m === 0xfe)) keep.push(b.subarray(i, end));
     i = end;
@@ -58,7 +59,7 @@ r.get('/people/search', requireProfile, async (req, res) => {
   const q = parse(z.string().trim().min(2, 'Type at least two letters').max(200), req.query.q), start = q.replace(/\s+/g, ' ').replace(/[\\%_]/g, '\\$&') + '%';
   res.json({ rows: await many(pool, `SELECT * FROM (SELECT ${PERSON}, (p.account_number=upper($3) OR u.email=lower($3) OR u.phone=$4) IS TRUE AS exact, p.discoverable FROM ${FROM}
       WHERE ${CAN} AND (p.first_name||' '||p.last_name ILIKE $2 OR p.last_name ILIKE $2 OR p.account_number=upper($3) OR u.email=lower($3) OR u.phone=$4)) x
-    WHERE exact OR discoverable ORDER BY exact DESC, name LIMIT 8`, [req.user.id, start, q, q.replace(/[\s()-]/g, '')]) });
+    WHERE exact OR discoverable ORDER BY exact DESC, name LIMIT 8`, [req.user.id, start, q, phoneKey(q)]) });
 });
 r.get('/people/:id', requireProfile, async (req, res) => {
   hit('people:' + req.user.id, 150, 600);

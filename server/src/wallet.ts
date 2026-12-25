@@ -7,13 +7,14 @@ import { ACC, balanceOf, insertTx, post, walletCode } from './ledger.ts';
 import { getSetting, type SettingsMap } from './settings.ts';
 import { limitsFor, requireAbility, requireRoom } from './limits.ts';
 import { findPerson } from './people.ts';
-import { sandbox, sandboxCallback } from './provider.ts';
+import { report, sandbox } from './provider.ts';
 import { audit } from './audit.ts';
 import { notify } from './notify.ts';
 import { fmt } from './money.ts';
 import { sha256 } from './crypto.ts';
 import { receiptPdf } from './pdf.ts';
-import { requireTeamOnly } from './access.ts';
+import { requireConnected } from './access.ts';
+import { phoneKey } from './phone.ts';
 
 type FeeKey = keyof SettingsMap['fees'];
 export async function feeFor(kind: FeeKey, amt: number, c: Db = pool) {
@@ -53,8 +54,9 @@ const recipientShape = z.object({ method: z.enum(['internal', 'momo', 'bank']), 
 const named = (r: { method: string; account: string; to?: string }) => r.account.length > 2 || (r.method === 'internal' && !!r.to), NAMED = { path: ['account'], message: 'Choose who to pay' };
 type Recipient = { name: string; account: string; institution: string; userId?: string };
 async function resolve(user: any, r: { method: 'internal' | 'momo' | 'bank'; account: string; institution: string; to?: string }): Promise<Recipient> {
+  if (r.method !== 'internal') await requireConnected(r.method);
   if (r.method !== 'internal') return { ...(await sandbox.lookup(r.method, r.account, r.institution)), account: r.account, institution: r.institution };
-  const u = r.to ? await findPerson(user.id, 'u.id=$1', r.to) : await findPerson(user.id, 'p.account_number=upper($1) OR u.email=lower($1) OR u.phone=$1', r.account);
+  const u = r.to ? await findPerson(user.id, 'u.id=$1', r.to) : await findPerson(user.id, 'p.account_number=upper($1) OR u.email=lower($1) OR u.phone=$1', /^[+\d]/.test(r.account) ? phoneKey(r.account) : r.account);
   return { name: u.name, account: u.account_number, institution: '', userId: u.id };
 }
 export const IN_TYPES = ['deposit', 'treasury_credit', 'payout', 'investment_refund', 'investment_exit'];
@@ -103,7 +105,7 @@ async function mine(req: Request) {
 }
 r.get('/transactions/:id', async (req, res) => res.json(txView(await mine(req), req.user.id)));
 r.get('/transactions/:id/receipt.pdf', async (req, res) => receiptPdf(res, txView(await mine(req), req.user.id), req.user));
-r.get('/payment-options', async (_req, res) => res.json({ institutions: await getSetting('institutions'), methods: await getSetting('methods'), fees: await getSetting('fees') }));
+r.get('/payment-options', async (_req, res) => { const { bank, momo } = await getSetting('access'); res.json({ connected: { bank, momo }, institutions: await getSetting('institutions'), methods: await getSetting('methods'), fees: await getSetting('fees') }); });
 
 r.post('/transfers/resolve', async (req, res) => {
   hit('resolve:' + req.user.id, 30, 600); // stops walking the customer list
@@ -118,7 +120,7 @@ r.post('/transfers', requireProfile, async (req, res) => {
   const d = parse(recipientShape.extend({ amount, note: z.string().trim().max(140).default(''), pin: z.string(), saveAs: z.string().trim().max(60).default(''), confirmDuplicate: z.boolean().default(false) }).refine(named, NAMED), req.body);
   requireAbility(req.user, 'send');
   const key = idemKey(req), kind = `transfer_${d.method}` as FeeKey, hash = sha256(JSON.stringify([kind, d.to ?? d.account, d.institution, d.amount]));
-  await requireMethod(kind);
+  await requireMethod(kind); if (d.method !== 'internal') await requireConnected(d.method);
   await requirePin(req.user.id, d.pin);
   const to = await resolve(req.user, d);
   const t = await tx(async c => {
@@ -145,7 +147,7 @@ r.post('/transfers', requireProfile, async (req, res) => {
 r.post('/withdrawals', requireProfile, async (req, res) => {
   const d = parse(z.object({ method: z.enum(['momo', 'bank']), account: text(3, 40, 'Account'), institution: z.string().max(80), amount, pin: z.string(), confirmDuplicate: z.boolean().default(false) }), req.body);
   const key = idemKey(req), hash = sha256(JSON.stringify(['withdrawal', d.method, d.account, d.institution, d.amount]));
-  await requireMethod('withdrawal'); requireAbility(req.user, 'withdraw');
+  await requireMethod('withdrawal'); requireAbility(req.user, 'withdraw'); await requireConnected(d.method);
   await requirePin(req.user.id, d.pin);
   const to = await resolve(req.user, d);
   const t = await tx(async c => {
@@ -162,7 +164,7 @@ r.post('/withdrawals', requireProfile, async (req, res) => {
 });
 r.post('/deposits', requireProfile, async (req, res) => {
   const d = parse(z.object({ method: z.enum(['momo', 'bank']), amount: amount.max(10_000_000, 'Deposits are capped at $100,000') }), req.body);
-  await requireMethod('deposit'); requireAbility(req.user, 'deposit');
+  await requireMethod('deposit'); requireAbility(req.user, 'deposit'); await requireConnected(d.method);
   const key = idemKey(req), hash = sha256(JSON.stringify(['deposit', d.method, d.amount]));
   const t = await tx(async c => {
     const again = await replay(c, req.user.id, key, hash); if (again) return again;
@@ -175,14 +177,12 @@ r.post('/deposits', requireProfile, async (req, res) => {
   });
   res.status(201).json(txView(t, req.user.id));
 });
-// Stands in for the provider's own checkout page.
-r.post('/deposits/:id/confirm', async (req, res) => {
-  await requireTeamOnly();
-  const { outcome } = parse(z.object({ outcome: z.enum(['success', 'failed']) }), req.body);
-  const t = await one(pool, `SELECT * FROM transactions WHERE id=$1 AND user_id=$2 AND type='deposit' AND provider='sandbox'`, [uuid(req.params.id), req.user.id]);
+/** A deposit completes only when the provider reports it. The customer can do no more than give up waiting. */
+r.post('/deposits/:id/cancel', async (req, res) => {
+  const t = await one(pool, `SELECT * FROM transactions WHERE id=$1 AND user_id=$2 AND type='deposit'`, [uuid(req.params.id), req.user.id]);
   if (!t) throw missing('Deposit not found.');
   if (t.status !== 'pending') throw conflict('This deposit is already ' + t.status + '.');
-  await sandboxCallback(t, outcome, 'Cancelled');
+  await report(t, 'failed', 'Cancelled');
   res.json(txView(await one(pool, 'SELECT * FROM transactions WHERE id=$1', [t.id]), req.user.id));
 });
 r.get('/beneficiaries', async (req, res) => res.json({ rows: await many(pool, 'SELECT id, method, label, account, institution, account_name FROM beneficiaries WHERE user_id=$1 ORDER BY label', [req.user.id]) }));

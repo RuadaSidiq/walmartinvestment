@@ -21,7 +21,8 @@ export const settingsSchema = {
   productDefaults: z.object({ minAmount: cents, maxAmount: cents, capacity: cents, rateBps: z.number().int().min(0).max(100000), durationMonths: z.number().int().min(1).max(600), terms: z.string().max(5000) }),
   maintenance: z.object({ enabled: z.boolean(), message: z.string().max(300) }),
   clock: z.object({ offsetDays: z.number().int().min(0).max(36500) }),
-  access: z.object({ teamOnly: z.boolean(), code: z.string(), regulator: z.string().optional(), licence: z.string().optional() }), // changed only through /admin/access
+  /** demo: launch state. invite: sign-up needs the code. bank, momo: connected. The rest: what customers give to finish their profile. Changed only through /admin/access. */
+  access: z.object({ demo: z.boolean(), invite: z.boolean(), bank: z.boolean(), momo: z.boolean(), phone: z.boolean(), address: z.boolean(), dateOfBirth: z.boolean(), ssn: z.boolean(), idDocument: z.boolean(), code: z.string() }),
 };
 export type Key = keyof typeof settingsSchema;
 export type SettingsMap = { [K in Key]: z.infer<(typeof settingsSchema)[K]> };
@@ -43,10 +44,10 @@ export const defaults: SettingsMap = {
   productDefaults: { minAmount: 10_000, maxAmount: 10_000_000, capacity: 500_000_000, rateBps: 1000, durationMonths: 12, terms: 'Projected returns are illustrations and are not guaranteed. You could receive less than projected.' },
   maintenance: { enabled: false, message: 'We are doing some maintenance. Please check back shortly.' },
   clock: { offsetDays: 0 },
-  access: { teamOnly: true, code: '' }, // the code is made in baseline.ts
+  access: { demo: true, invite: false, bank: false, momo: false, phone: true, address: true, dateOfBirth: true, ssn: false, idDocument: false, code: '' }, // the code is made in baseline.ts
 };
 /** Levels saved before a limit existed take its default. */
-const whole = (key: string, v: any) => key === 'levels' ? v.map((l: any, i: number) => ({ ...defaults.levels[i], ...l })) : key === 'support' ? { ...defaults.support, ...v } : v;
+const whole = (key: string, v: any) => key === 'levels' ? v.map((l: any, i: number) => ({ ...defaults.levels[i], ...l })) : key === 'support' || key === 'access' ? { ...defaults[key], ...v } : v;
 export async function getSetting<K extends Key>(key: K, c: Db = pool): Promise<SettingsMap[K]> {
   const r = await one(c, 'SELECT value FROM settings WHERE key=$1', [key]);
   return (r ? whole(key, r.value) : defaults[key]) as SettingsMap[K];

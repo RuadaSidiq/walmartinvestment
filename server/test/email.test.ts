@@ -11,8 +11,7 @@ const { signUp } = await import('../src/auth.ts');
 const server = (await import('../src/app.ts')).createApp().listen(0); await new Promise(r => server.once('listening', r));
 const url = `http://localhost:${(server.address() as any).port}/api`; after(async () => { server.close(); await pool.end(); });
 const post = (path: string, body: unknown, cookie = '') => fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'crestfield', cookie }, body: JSON.stringify(body) });
-const CODE = (await one(pool, `SELECT value->>'code' code FROM settings WHERE key='access'`)).code;
-const person = (email: string, fullName = 'Esi Walker') => ({ fullName, email, phone: '+0' + Math.floor(1e10 + Math.random() * 8e10), teamCode: CODE, password: 'made-up-pass-1', confirmPassword: 'made-up-pass-1' });
+const person = (email: string, fullName = 'Esi Walker') => ({ fullName, email, password: 'made-up-pass-1', confirmPassword: 'made-up-pass-1' });
 let sent: any[] = []; const good = async (m: any) => { sent.push(m); return { ok: true }; };
 
 test('sign-up, code and transfer emails are sent; codes stay private', async () => {

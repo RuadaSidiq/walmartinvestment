@@ -11,11 +11,13 @@ import { walletCode } from './ledger.ts';
 import { BRAND } from './brand.ts';
 import { levelOf, limitsFor } from './limits.ts';
 import { getSetting } from './settings.ts';
-import { checkTeamCode } from './access.ts';
+import { asks, checkInvite } from './access.ts';
+import { phoneKey } from './phone.ts';
+import { cleanJpeg } from './people.ts';
 
 export const passwordRule = z.string().min(10, 'Use at least 10 characters').max(128).refine(p => /[a-z]/i.test(p) && /\d/.test(p), 'Use letters and at least one number');
 const pinRule = z.string().regex(/^\d{4}$/, 'The PIN is 4 digits').refine(p => !/^(\d)\1{3}$/.test(p) && !'0123456789'.includes(p) && !'9876543210'.includes(p), 'Choose a PIN that is harder to guess');
-export const phoneRule = z.string().transform(s => s.replace(/[\s()-]/g, '')).pipe(z.string().regex(/^\+?\d{9,15}$/, 'Enter a valid phone number'));
+export const phoneRule = z.string().transform(phoneKey).pipe(z.string().regex(/^\+?\d{9,15}$/, 'Enter a valid phone number'));
 // Names appear in emails to other people, so nothing that could become a link.
 const nameRule = (label: string) => text(1, 60, label).refine(s => /^[\p{L}\p{M} .'’-]+$/u.test(s) && !/\.[^ ]/.test(s), `${label} can only use letters, spaces, hyphens and apostrophes`);
 /** Staff-side and seed shape. The public form sends one full name. */
@@ -29,9 +31,9 @@ export const fullName = text(1, 120, 'Full name').transform((s, x) => {
   if (!r.success) { x.addIssue({ code: 'custom', message: 'Names can only use letters, spaces, hyphens and apostrophes' }); return z.NEVER; }
   return r.data;
 });
-export const signUp = z.object({ fullName, email: newCustomer.shape.email, phone: phoneRule, password: passwordRule, confirmPassword: z.string() })
+export const signUp = z.object({ fullName, email: newCustomer.shape.email, password: passwordRule, confirmPassword: z.string() })
   .refine(d => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'The passwords do not match' })
-  .transform(d => ({ ...d.fullName, email: d.email, phone: d.phone, password: d.password }));
+  .transform(d => ({ ...d.fullName, email: d.email, password: d.password }));
 export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer> & { phone?: string }, sample = false) {
   if (await one(c, 'SELECT 1 FROM users WHERE email=$1', [d.email])) throw conflict('An account already uses that email.', 'exists');
   if (d.phone && await one(c, 'SELECT 1 FROM users WHERE phone=$1', [d.phone])) throw conflict('An account already uses that phone number.', 'exists');
@@ -105,7 +107,7 @@ export const authRoutes = Router();
 const r = authRoutes;
 r.post('/register', limit('register', 10, 3600), async (req, res) => {
   const d = parse(signUp, req.body);
-  await checkTeamCode(req.body.teamCode);
+  await checkInvite(req.body.inviteCode);
   const u = await tx(async c => { const u = await createCustomer(c, d); await audit(c, { type: 'customer', id: u.id, ip: req.ip }, 'customer.registered', ['customer', u.id]); return u; });
   await startSession(res, req, pool, 'c', u.id, false);
   res.status(201).json({ ok: true });
@@ -162,7 +164,7 @@ p.get('/me', async (req, res) => {
   const prof = await one(pool, 'SELECT date_of_birth, address, city, country FROM customer_profiles WHERE user_id=$1', [req.user.id]);
   const unread = (await one(pool, 'SELECT count(*) n FROM notifications WHERE user_id=$1 AND read_at IS NULL', [req.user.id])).n;
   const kyc = await one(pool, 'SELECT status, reason, document_type, created_at FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [req.user.id]);
-  res.json({ user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, levels: s,
+  res.json({ user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, ask: await asks(), levels: s,
     limits: await limitsFor(req.user) });
 });
 const allLevels = () => getSetting('levels');
@@ -224,18 +226,28 @@ p.delete('/security/sessions', async (req, res) => {
   await pool.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, req.session!.token_hash]);
   await audit(pool, actor(req), 'security.sessions_revoked'); res.json({ ok: true });
 });
-/** Second stage of sign-up. Skippable, but requireProfile refuses transactions until it is done and approved. */
+const ssnRule = z.string().transform(s => s.replace(/\D/g, '')).pipe(z.string().regex(/^(?!000|666|9)\d{3}(?!00)\d{2}(?!0000)\d{4}$/, 'Enter the 9 digits of your Social Security number'));
+const idPhoto = (side: string) => z.string({ error: `Add a photo of the ${side}` }).min(1, `Add a photo of the ${side}`).max(1_400_000, 'Use a smaller picture');
+/** Second stage of sign-up, asking only for what is switched on in Settings. Skippable, but requireProfile refuses transactions until it is done and approved. */
 p.post('/kyc', async (req, res) => {
-  const today = new Date(), adult = new Date(Date.UTC(today.getUTCFullYear() - 18, today.getUTCMonth(), today.getUTCDate())).toISOString().slice(0, 10);
-  const d = parse(z.object({ country: text(2, 80, 'Country'), address: text(5, 200, 'Address'),
-    dateOfBirth: z.string().refine(isDate, 'Enter your date of birth').refine(v => v >= '1900-01-01' && v <= adult, 'You must be 18 or older') }), req.body);
+  const today = new Date(), adult = new Date(Date.UTC(today.getUTCFullYear() - 18, today.getUTCMonth(), today.getUTCDate())).toISOString().slice(0, 10), ask = await asks();
+  // Anything not asked for is dropped here, so it is never stored.
+  const d = parse(z.object({
+    ...(ask.phone && { phone: phoneRule }), ...(ask.address && { country: text(2, 80, 'Country'), address: text(5, 200, 'Address') }),
+    ...(ask.dateOfBirth && { dateOfBirth: z.string().refine(isDate, 'Enter your date of birth').refine(v => v >= '1900-01-01' && v <= adult, 'You must be 18 or older') }),
+    ...(ask.ssn && { ssn: ssnRule }), ...(ask.idDocument && { idType: z.enum(['Driver’s license', 'State ID', 'Passport']), idFront: idPhoto('front'), ...(req.body?.idType !== 'Passport' && { idBack: idPhoto('back') }) }),
+  }), req.body) as Partial<Record<'phone' | 'country' | 'address' | 'dateOfBirth' | 'ssn' | 'idType' | 'idFront' | 'idBack', string>>;
   if (['pending', 'approved'].includes(req.user.kyc_status)) throw conflict('Your profile is already ' + (req.user.kyc_status === 'pending' ? 'being reviewed.' : 'approved.'));
+  const files = (['front', 'back'] as const).flatMap(side => { const b = side === 'front' ? d.idFront : d.idBack; return b ? [[side, encrypt(cleanJpeg(Buffer.from(b, 'base64'), 2000).toString('base64'))]] : []; });
   await tx(async c => {
     await lock(c, 'kyc', req.user.id);
     if (await one(c, `SELECT 1 FROM kyc_records WHERE user_id=$1 AND status='pending'`, [req.user.id])) throw conflict('Your profile is already being reviewed.');
-    // Documents and government numbers belong with an identity provider, so nothing here asks for them.
-    const k = await one(c, `INSERT INTO kyc_records(user_id,document_type) VALUES ($1,'Profile details') RETURNING id`, [req.user.id]);
-    await c.query(`UPDATE customer_profiles SET kyc_status='pending', country=$2, address=$3, city=NULL, date_of_birth=$4 WHERE user_id=$1`, [req.user.id, d.country, d.address, d.dateOfBirth]);
+    if (d.phone && await one(c, 'SELECT 1 FROM users WHERE phone=$1 AND id<>$2', [d.phone, req.user.id])) throw new AppError(409, 'exists', 'Another account already uses that phone number.', { fields: { phone: 'Another account already uses that phone number.' } });
+    const k = await one(c, `INSERT INTO kyc_records(user_id,document_type,ssn_enc,ssn_last4) VALUES ($1,$2,$3,$4) RETURNING id`, [req.user.id, d.idType ?? 'Profile details', d.ssn ? encrypt(d.ssn) : null, d.ssn?.slice(-4) ?? null]);
+    if (files.length) await c.query('DELETE FROM identity_files WHERE user_id=$1', [req.user.id]); // only the newest photos are kept
+    for (const [side, data] of files) await c.query('INSERT INTO identity_files(user_id,kyc_id,side,data_enc) VALUES ($1,$2,$3,$4)', [req.user.id, k.id, side, data]);
+    if (d.phone) await c.query('UPDATE users SET phone_verified_at=CASE WHEN phone IS NOT DISTINCT FROM $2 THEN phone_verified_at END, phone=$2 WHERE id=$1', [req.user.id, d.phone]);
+    await c.query(`UPDATE customer_profiles SET kyc_status='pending', country=coalesce($2,country), address=coalesce($3,address), city=CASE WHEN $3::text IS NULL THEN city END, date_of_birth=coalesce($4,date_of_birth) WHERE user_id=$1`, [req.user.id, d.country ?? null, d.address ?? null, d.dateOfBirth ?? null]);
     await audit(c, actor(req), 'kyc.submitted', ['kyc', k.id]);
   });
   res.status(201).json({ ok: true });

@@ -5,7 +5,7 @@ import { ChevronRight, Fingerprint, LogOut, Trash2 } from 'lucide-react';
 import { api, useAction, useApi } from '../shared/api.ts';
 import { TotpModal } from '../shared/TotpModal.tsx';
 import { Button, ErrorNote, Field, Form, Loaded, Modal, Notice, Rows, Status, Tabs, useToast, Password } from '../shared/ui.tsx';
-import { day, money, nice, time } from '../shared/format.ts';
+import { day, money, nice, tel, time } from '../shared/format.ts';
 import { useMe } from './App.tsx';
 import { ConfirmContact } from './Welcome.tsx';
 import { Findable, InstallCard, PhotoEdit, PinModal, PushSetting } from './Extras.tsx';
@@ -25,18 +25,18 @@ export function Profile() {
 }
 function Contact() {
   const { me: { user: u } } = useMe(), [what, setWhat] = useState<'email' | 'phone' | null>(null);
-  return <section className="card" id="contact"><h2>Contact details</h2><Rows items={(['email', 'phone'] as const).map(w => [nice(w), <span className="row end">{u[w] ?? 'Not added'}{!u[w] ? null : u[w + 'Verified'] ? <Status s="approved" label="Verified" /> : <Button small kind="ghost" onClick={() => setWhat(w)}>Verify</Button>}</span>])} />
+  return <section className="card" id="contact"><h2>Contact details</h2><Rows items={(['email', 'phone'] as const).map(w => [nice(w), <span className="row end">{w === 'phone' ? tel(u.phone) || 'Not added' : u.email}{!u[w] ? null : u[w + 'Verified'] ? <Status s="approved" label="Verified" /> : <Button small kind="ghost" onClick={() => setWhat(w)}>Verify</Button>}</span>])} />
     {what && <Modal title={what === 'email' ? 'Confirm your email' : 'Confirm your phone number'} onClose={() => setWhat(null)}><ConfirmContact what={what} done={() => setWhat(null)} /></Modal>}</section>;
 }
 function Details() {
-  const { me: { user: u }, refresh } = useMe(), a = useAction(), toast = useToast(), [f, set] = useState({ fullName: `${u.firstName} ${u.lastName}`, phone: u.phone ?? '' }), e = a.error?.fields ?? {}, locked = !needsProfile(u);
+  const { me: { user: u }, refresh } = useMe(), a = useAction(), toast = useToast(), [f, set] = useState({ fullName: `${u.firstName} ${u.lastName}`, phone: tel(u.phone) }), e = a.error?.fields ?? {}, locked = !needsProfile(u);
   return <section className="card" id="details"><h2>Personal details</h2><Form className="mt" onSubmit={() => a.run(async () => { await api('/me', { method: 'PATCH', body: { fullName: f.fullName, phone: f.phone || null } }); await refresh(); toast('Details saved'); })}>
-    <div className="two"><Field label="Full name" error={e.fullName} hint={locked ? 'Locked once your profile is submitted' : undefined}><input disabled={locked} value={f.fullName} onChange={x => set({ ...f, fullName: x.target.value })} /></Field><Field label="Phone number" error={e.phone}><input type="tel" autoComplete="tel" value={f.phone} onChange={x => set({ ...f, phone: x.target.value })} /></Field></div><ErrorNote e={a.error} /><div><Button type="submit" busy={a.busy}>Save details</Button></div></Form></section>;
+    <div className="two"><Field label="Full name" error={e.fullName} hint={locked ? 'Locked once your profile is submitted' : undefined}><input disabled={locked} value={f.fullName} onChange={x => set({ ...f, fullName: x.target.value })} /></Field><Field label="Phone number" error={e.phone}><input type="tel" autoComplete="tel-national" placeholder="(202) 555-0147" value={f.phone} onChange={x => set({ ...f, phone: x.target.value })} /></Field></div><ErrorNote e={a.error} /><div><Button type="submit" busy={a.busy}>Save details</Button></div></Form></section>;
 }
 function Identity() {
   const { me } = useMe(), u = me.user, s = u.kycStatus;
-  return <section className="card stack" id="identity"><div className="between"><h2>Your profile</h2></div>{needsProfile(u) ? <>{s === 'rejected' && <Notice tone="bad">Please change this: {me.kyc?.reason}</Notice>}<p>Add your country, address and date of birth before your first transaction.</p><div><Link className="btn primary" to="/finish-profile?next=/profile">Finish profile</Link></div></>
-    : <><Rows items={[['Country', u.country], ['Address', u.address], ['Date of birth', u.dateOfBirth && day(u.dateOfBirth)]].map(([k, v]) => [k, v || 'Not given'] as [string, string])} /></>}</section>;
+  return <section className="card stack" id="identity"><div className="between"><h2>Your profile</h2></div>{needsProfile(u) ? <>{s === 'rejected' && <Notice tone="bad">Please change this: {me.kyc?.reason}</Notice>}<p>Add a few details before your first transaction.</p><div><Link className="btn primary" to="/finish-profile?next=/profile">Finish profile</Link></div></>
+    : <><Rows items={([['Country', u.country], ['Address', u.address], ['Date of birth', u.dateOfBirth && day(u.dateOfBirth)]] as [string, string][]).filter(x => x[1]).concat([['Details', 'Sent']])} /></>}</section>;
 }
 function Security() {
   const { me: { user: u }, refresh } = useMe(), q = useApi('/security/sessions'), toast = useToast(), a = useAction(), [m, setM] = useState<'pin' | 'password' | 'totp' | null>(null), [f, set] = useState({ pin: '', pin2: '', password: '', current: '', code: '' }), [totp, setTotp] = useState<any>(null);

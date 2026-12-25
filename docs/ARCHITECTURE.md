@@ -33,7 +33,9 @@ One Node process serves the API and both web apps. PostgreSQL holds everything.
 - Every administrative action goes to an audit log the database will not let anyone alter.
 - Limits come from the customer's level (`settings.levels`), then anything set on the account (`limits.ts`). The most an account can hold is checked after the credit, inside the same database transaction, so it cannot be raced. Payouts and refunds are never blocked by it.
 - Nobody can make a transaction until an administrator approves them (`requireProfile`). The app mentions this only when they try.
-- Demo mode (`access.ts`) is the launch switch, in Settings. While it is on, sign-up needs the team code, and money can be created in the treasury. The server refuses to turn it off until `readiness()` passes: payments (`LIVE` in `provider.ts`), identity checks, no opening balances, and a support email. Nothing outside that Settings tab mentions it, and `e2e/run.mjs` fails if any screen, message, receipt or report does.
+- Switches (`access.ts`) live in Settings and never wait for each other. **Demo mode** allows the treasury to be increased and the date moved by hand. **Invite code** limits sign-up. **Bank** and **Mobile money** open deposits, withdrawals and outside transfers; while off, the server refuses them all. The rest choose what a profile asks for. Nothing outside that Settings tab mentions demo mode, and `e2e/run.mjs` fails if any screen, message, receipt or report does.
+- Outside payments stay pending until the provider reports them, signed, to `/api/webhooks/payments`. No screen or timer completes one. **To connect a provider:** add an adapter in `provider.ts` that sends the payment with its `provider_ref`, point the provider's callback at the webhook, then turn the switch on.
+- Social Security numbers and ID photos are encrypted with `ENCRYPTION_KEY`. Staff who can see private details get the last four digits and the photos, and each viewing is in the audit log. `kyc_records.ssn_enc` holds the full number for an identity adapter.
 - `notify()` is the one way to tell a customer something. It writes the in-app notice, the phone notification and the email together, with the amount and the person in `meta`. The email design is `html()` in `email.ts`.
 - Only a Super Administrator can add or change Super and Sub Super Administrators.
 - `push.ts` accepts only the known browser push services as delivery addresses. Its keys are created on first use and kept encrypted in the database.
@@ -42,6 +44,6 @@ One Node process serves the API and both web apps. PostgreSQL holds everything.
 
 Scrypt password and PIN hashes; hashed session tokens in HttpOnly, SameSite=Strict cookies; authenticator-app codes that cannot be reused; passkeys for biometric sign-in; lockouts and rate limits; header and origin checks against CSRF; strict Content-Security-Policy; signed, single-use payment callbacks; encrypted authenticator secrets.
 
-## Swapping the sandbox for a provider
+## Connecting a payment provider
 
-`provider.ts` is the only place that talks to payments. It starts a payment, then completes it from a signed callback. A real provider would replace those two functions.
+`provider.ts` is the only place that talks to payments. An adapter sends the payment out; the signed callback completes it.

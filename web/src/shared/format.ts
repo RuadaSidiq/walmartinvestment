@@ -18,3 +18,5 @@ export const TYPE: Record<string, string> = { fixed_term: 'Fixed term', monthly_
 export const rate = (p: any) => p.method === 'fixed' ? money(p.fixed_return) : pct(p.rate_bps);
 export const rateNote = (p: any) => p.method === 'fixed' ? 'projected, total' : p.method === 'percentage' ? 'projected, whole term' : 'projected, per year';
 export const term = (p: any) => p.maturity_date && !p.principal ? `Until ${day(p.maturity_date)}` : `${p.duration_value} ${p.duration_value === 1 ? p.duration_unit.slice(0, -1) : p.duration_unit}`;
+/** US numbers read the usual way. Others are left as given. */
+export const tel = (p?: string | null) => { const m = p?.match(/^\+1(\d{3})(\d{3})(\d{4})$/); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : p ?? ''; };

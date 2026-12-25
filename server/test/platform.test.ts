@@ -9,7 +9,7 @@ await (await import('../src/migrate.ts')).migrate();
 const { baseline, TREASURY } = await import('../src/baseline.ts'); await baseline();
 const { createApp } = await import('../src/app.ts');
 const { hashSecret, sign, totpAt, totpStep } = await import('../src/crypto.ts');
-const { settlePending } = await import('../src/provider.ts');
+const { report } = await import('../src/provider.ts');
 const { ledgerHealth } = await import('../src/reports.ts');
 const { resetLimits } = await import('../src/http.ts');
 const PW = 'correct-horse-9', PIN = '2580';
@@ -28,16 +28,16 @@ class Client {
 const ok = (r: any, s = r.status < 300 ? r.status : 200) => { assert.equal(r.status, s, JSON.stringify(r.data)); return r.data; };
 const err = (r: any, status: number, code?: string) => { assert.equal(r.status, status, JSON.stringify(r.data)); if (code) assert.equal(r.data.error.code, code); };
 let n = 0; const who = (n: number) => 'User' + String.fromCharCode(65 + Math.floor(n / 26), 97 + n % 26);
-const PROFILE = { country: 'Testland', address: '1 Test Street', dateOfBirth: '1990-01-01' };
-let TEAM: string;
+const JPG = '/9j/wAARCAAQABADASIAAhEBAxEB/9oACAEBAAA/AP/Z';
+const PROFILE = { phone: '2025550100', country: 'Testland', address: '1 Test Street', dateOfBirth: '1990-01-01' };
 async function customer(verified = true) {
-  TEAM ??= (await one(pool, `SELECT value->>'code' code FROM settings WHERE key='access'`)).code; const c = new Client() as Client & { id: string; acc: string; email: string }; c.email = `user${++n}@test.example`;
-  ok(await c.post('/register', { fullName: `${who(n)} Tester`, email: c.email, phone: '+00000000' + (100 + n), teamCode: TEAM, password: PW, confirmPassword: PW }));
+  const c = new Client() as Client & { id: string; acc: string; email: string }; c.email = `user${++n}@test.example`;
+  ok(await c.post('/register', { fullName: `${who(n)} Tester`, email: c.email, password: PW, confirmPassword: PW }));
   const u = ok(await c.get('/me')).user; c.id = u.id; c.acc = u.accountNumber;
   ok(await c.post('/security/pin', { pin: PIN, password: PW }));
-  if (verified) { ok(await c.call('PATCH', '/me', { fullName: `${who(n)} Tester`, phone: '+00000000' + (100 + n) }));
+  if (verified) { ok(await c.call('PATCH', '/me', { fullName: `${who(n)} Tester`, phone: '202555' + (1000 + n) }));
     for (const w of ['email', 'phone']) { const { code } = ok(await c.post(`/verify/${w}/send`)); ok(await c.post(`/verify/${w}/confirm`, { code })); }
-    ok(await c.post('/kyc', PROFILE));
+    ok(await c.post('/kyc', { ...PROFILE, phone: '(202) 555-' + (1000 + n) }));
     ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); }
   return c;
 }
@@ -49,12 +49,14 @@ let cat: string;
 const publish = async (o = {}) => { const { productId } = ok(await A.investment_manager.post('/products', product(cat, o))); ok(await A.investment_manager.post(`/products/${productId}/status`, { action: 'publish' })); return productId as string; };
 const invest = async (c: Client, id: string, amount: number, key: string = crypto.randomUUID()) => { const p = ok(await c.get('/products/' + id)); return c.post('/investments', { productId: id, versionId: p.version_id, amount, acceptTerms: true, pin: PIN }, { 'idempotency-key': key }); };
 
+const flip = (key: string, on: boolean) => A.super_admin.post('/access', { key, on });
 before(async () => {
   server = createApp().listen(0); await new Promise(r => server.once('listening', r)); url = 'http://localhost:' + (server.address() as any).port;
   for (const role of ['super_admin', 'finance', 'investment_manager', 'support', 'compliance', 'auditor']) {
     await pool.query('INSERT INTO admin_users(email,name,role_id,password_hash) VALUES ($1,$2,$2,$3)', [role + '@test.example', role, await hashSecret(PW)]);
     A[role] = new Client('/admin'); ok(await A[role].post('/login', { email: role + '@test.example', password: PW }));
   }
+  for (const k of ['bank', 'momo']) ok(await flip(k, true));
   cat = ok(await A.investment_manager.post('/categories', { name: 'Test' })).id;
 });
 after(async () => { const h = await ledgerHealth(); server.close(); await pool.end(); assert.ok(h.ok, 'ledger must balance after every test: ' + JSON.stringify(h)); });
@@ -70,12 +72,12 @@ test('new accounts start at zero; admin sees them and sends funds from the $50bn
   assert.equal(ok(await A.finance.get('/treasury')).balance, before - 25_000);
 });
 test('sign-up checks, and the profile is required before a first transaction', async () => {
-  const x = new Client(), reg = (o: object) => x.post('/register', { fullName: 'Esi Walker', email: 'new@test.example', phone: '+000000009999', password: PW, confirmPassword: PW, ...o });
-  for (const [o, f] of [[{ fullName: 'Esi' }, 'fullName'], [{ fullName: 'Esi evil.com' }, 'fullName'], [{ confirmPassword: 'other-pass-1' }, 'confirmPassword'], [{ email: 'no' }, 'email'], [{ phone: '12' }, 'phone'], [{ phone: undefined }, 'phone']] as const) { const r = await reg(o); err(r, 400); assert.ok(r.data.error.fields[f], f); }
+  const x = new Client(), reg = (o: object) => x.post('/register', { fullName: 'Esi Walker', email: 'new@test.example', password: PW, confirmPassword: PW, ...o });
+  for (const [o, f] of [[{ fullName: 'Esi' }, 'fullName'], [{ fullName: 'Esi evil.com' }, 'fullName'], [{ confirmPassword: 'other-pass-1' }, 'confirmPassword'], [{ email: 'no' }, 'email']] as const) { const r = await reg(o); err(r, 400); assert.ok(r.data.error.fields[f], f); }
   const c = await customer(false), to = await customer(false); await fund(c, 50_000);
   const send = () => c.post('/transfers', { method: 'internal', account: to.acc, amount: 1000, pin: PIN });
   err(await send(), 403, 'profile_incomplete'); err(await c.post('/deposits', { method: 'momo', amount: 1000 }), 403, 'profile_incomplete'); err(await c.post('/withdrawals', { method: 'bank', account: '12345678', institution: 'National Bank', amount: 100, pin: PIN }), 403, 'profile_incomplete');
-  for (const [o, f] of [[{ dateOfBirth: new Date().toISOString().slice(0, 10) }, 'dateOfBirth'], [{ dateOfBirth: '1990-02-31x' }, 'dateOfBirth'], [{ address: '' }, 'address'], [{ country: '' }, 'country']] as const) { const r = await c.post('/kyc', { ...PROFILE, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
+  for (const [o, f] of [[{ dateOfBirth: new Date().toISOString().slice(0, 10) }, 'dateOfBirth'], [{ dateOfBirth: '1990-02-31x' }, 'dateOfBirth'], [{ address: '' }, 'address'], [{ country: '' }, 'country'], [{ phone: '12' }, 'phone'], [{ phone: undefined }, 'phone']] as const) { const r = await c.post('/kyc', { ...PROFILE, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
   ok(await c.post('/kyc', PROFILE)); err(await c.post('/kyc', PROFILE), 409); err(await send(), 403, 'awaiting_approval'); assert.ok(ok(await A.compliance.get('/kyc')).rows.some((r: any) => r.id === c.id && r.kyc_status === 'pending')); err(await A.support.post(`/kyc/${c.id}/decide`, { approve: true }), 403);
   ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); err(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true }), 409); ok(await send());
   // Someone who skipped the profile is still listed, and can be approved as they are.
@@ -145,7 +147,8 @@ test('external payments: settle, fail with refund, signed webhooks only once', a
   const send = (account: string) => a.post('/transfers', { method: 'momo', account, institution: 'Mobile Money', amount: 10_000, pin: PIN });
   const good = ok(await send('0550001234')), failing = ok(await send('0550000000')); assert.equal(good.fee, 125); assert.equal(good.status, 'pending');
   assert.equal(await wallet(a), 100_000 - 2 * 10_125);
-  await settlePending(0);
+  assert.equal(ok(await a.get('/transactions/' + good.id)).status, 'pending', 'nothing settles until the provider says so');
+  for (const [t, st] of [[good, 'success'], [failing, 'failed']] as const) await report(await one(pool, 'SELECT * FROM transactions WHERE id=$1', [t.id]), st);
   assert.equal(ok(await a.get('/transactions/' + good.id)).status, 'completed'); assert.equal(ok(await a.get('/transactions/' + failing.id)).status, 'failed'); assert.equal(await wallet(a), 100_000 - 10_125);
   ok(await A.finance.post(`/transactions/${good.id}/reconcile`));
   const dep = ok(await a.post('/deposits', { method: 'bank', amount: 7000 })), ref = (await one(pool, 'SELECT provider_ref FROM transactions WHERE id=$1', [dep.id])).provider_ref;
@@ -194,7 +197,7 @@ test('automatic monthly payouts, approvals, capacity and early exit', async () =
   const p = race.find(r => r.status === 201)!.data; assert.equal(p.status, 'pending_approval'); const w = await wallet(c);
   ok(await A.investment_manager.post(`/investments/${p.id}/decide`, { approve: false, reason: 'Not suitable' })); assert.equal(await wallet(c), w + 600_000);
   const p2 = ok(await invest(c, q, 700_000)); ok(await A.investment_manager.post(`/investments/${p2.id}/decide`, { approve: true })); assert.equal(ok(await c.get('/investments/' + p2.id)).status, 'active');
-  err(await invest(await customer(false), q, 1000), 403, 'profile_incomplete'); const nk = await customer(false); ok(await nk.post('/kyc', PROFILE)); err(await invest(nk, q, 1000), 403, 'awaiting_approval');
+  err(await invest(await customer(false), q, 1000), 403, 'profile_incomplete'); const nk = await customer(false); ok(await nk.post('/kyc', { ...PROFILE, phone: '2025550111' })); err(await invest(nk, q, 1000), 403, 'awaiting_approval');
 });
 test('two-factor sign-in, reused code, password reset, lockout, suspension', async () => {
   const c = await customer(false), { secret } = ok(await c.post('/security/totp/setup')); const code = totpAt(secret, totpStep() - 1); ok(await c.post('/security/totp/enable', { code }));
@@ -288,15 +291,43 @@ test('only a super administrator can add to the treasury, once per request, on t
   for (const w of ['finance', 'auditor']) err(await A[w].post('/treasury/topup', body), 403); const S = new Client('/admin'); await pool.query(`INSERT INTO admin_users(email,name,role_id,password_hash) VALUES ('sub2@test.example','Sub','sub_super_admin',$1)`, [await hashSecret(PW)]); ok(await S.post('/login', { email: 'sub2@test.example', password: PW })); err(await S.post('/treasury/topup', body), 403);
   err(await A.super_admin.post('/treasury/topup', { ...body, reason: '' }), 400); assert.ok(ok(await A.super_admin.get('/audit?q=topped')).rows.length); assert.ok((await ledgerHealth()).ok);
 });
-test('demo mode: the team code guards sign-up, and it only turns off when everything is ready', async () => {
-  const live = { teamOnly: false, regulator: 'A Regulator', licence: 'ABC-123' }, m = ok(await A.super_admin.get('/access')); assert.equal(m.teamOnly, true); assert.match(m.code, /^\w{8}$/); assert.equal(ok(await A.auditor.get('/access')).code, null);
-  err(await A.finance.post('/access', live), 403); err(await A.super_admin.post('/access', { teamOnly: false }), 400); err(await A.super_admin.post('/access', live), 409, 'not_ready'); err(await A.super_admin.call('PUT', '/settings/access', { teamOnly: false }), 404);
-  const reg = (n: number, teamCode?: string) => new Client().post('/register', { fullName: 'Door Tester', email: `door${n}@test.example`, phone: '+00000111' + (100 + n), password: PW, confirmPassword: PW, teamCode });
-  const no = await reg(1); err(no, 400, 'team_code'); assert.ok(no.data.error.fields.teamCode); err(await reg(1, 'WRONG123'), 400, 'team_code'); ok(await reg(1, ' ' + m.code.toLowerCase()));
-  err(await A.auditor.post('/access/code'), 403); const { code } = ok(await A.super_admin.post('/access/code')); err(await reg(2, m.code), 400, 'team_code'); ok(await reg(2, code)); TEAM = code;
-  // Once open, nobody needs a code and money can no longer be made by hand.
-  await pool.query(`UPDATE settings SET value=value||'{"teamOnly":false}' WHERE key='access'`);
-  try { assert.equal(ok(await new Client().get('/config')).teamOnly, false); ok(await reg(3)); err(await A.super_admin.post('/treasury/topup', { amount: 100, reason: 'Not allowed now' }), 409, 'public'); } finally { await pool.query(`UPDATE settings SET value=value||'{"teamOnly":true}' WHERE key='access'`); }
+test('switches: each turns on and off freely, by the right people, and is recorded', async () => {
+  const start = ok(await A.super_admin.get('/access')); assert.deepEqual(start.on, { demo: true, invite: false, bank: true, momo: true, phone: true, address: true, dateOfBirth: true, ssn: false, idDocument: false }); assert.match(start.code, /^\w{8}$/); assert.equal(ok(await A.auditor.get('/access')).code, null);
+  err(await A.finance.post('/access', { key: 'demo', on: false }), 403); err(await A.auditor.post('/access', { key: 'bank', on: false }), 403); err(await flip('code', true), 400); err(await A.super_admin.call('PUT', '/settings/access', { demo: false }), 404);
+  for (const k of Object.keys(start.on)) { const was = start.on[k]; ok(await flip(k, !was)); assert.equal(ok(await A.super_admin.get('/access')).on[k], !was, k); if (k === 'demo') { err(await A.super_admin.post('/treasury/topup', { amount: 100, reason: 'Not allowed now' }), 409, 'demo_off'); err(await A.super_admin.post('/business-date', { days: 1 }), 409, 'demo_off'); } ok(await flip(k, was)); }
+  assert.deepEqual(ok(await A.super_admin.get('/access')), start); assert.ok(ok(await A.super_admin.get('/audit?q=switch')).rows.length >= 18);
+});
+test('invite code: only asked for while it is on', async () => {
+  const reg = (n: number, inviteCode?: string) => new Client().post('/register', { fullName: 'Door Tester', email: `door${n}@test.example`, password: PW, confirmPassword: PW, inviteCode }), old = ok(await A.super_admin.get('/access')).code;
+  ok(await reg(0)); ok(await flip('invite', true));
+  try { assert.equal(ok(await new Client().get('/config')).invite, true); const no = await reg(1); err(no, 400, 'invite_code'); assert.ok(no.data.error.fields.inviteCode); ok(await reg(1, ' ' + old.toLowerCase()));
+    err(await A.auditor.post('/access/code'), 403); const { code } = ok(await A.super_admin.post('/access/code')); err(await reg(2, old), 400, 'invite_code'); ok(await reg(2, code)); } finally { ok(await flip('invite', false)); }
+});
+test('no bank connected: no way in or out, and nobody can add money to their own account', async () => {
+  const a = await customer(), b = await customer(); await fund(a, 50_000); const dep = ok(await a.post('/deposits', { method: 'bank', amount: 7000 }));
+  err(await a.post(`/deposits/${dep.id}/confirm`, { outcome: 'success' }), 404); err(await b.post(`/deposits/${dep.id}/cancel`), 404); assert.equal(await wallet(a), 50_000);
+  assert.equal(ok(await a.post(`/deposits/${dep.id}/cancel`)).status, 'failed'); err(await a.post(`/deposits/${dep.id}/cancel`), 409); assert.equal(await wallet(a), 50_000);
+  for (const k of ['bank', 'momo']) ok(await flip(k, false));
+  try {
+    assert.deepEqual(ok(await a.get('/payment-options')).connected, { bank: false, momo: false });
+    for (const [method, institution] of [['bank', 'National Bank'], ['momo', 'Mobile Money']]) { const to = { method, institution, account: '1234567890', amount: 1000, pin: PIN }; for (const [p, x] of [['/deposits', { method, amount: 1000 }], ['/withdrawals', to], ['/transfers', to], ['/transfers/resolve', to]] as const) err(await a.post(p, x), 409, 'not_connected'); }
+    assert.equal(await wallet(a), 50_000); ok(await a.post('/transfers', { method: 'internal', to: b.id, amount: 1000, pin: PIN }));
+  } finally { for (const k of ['bank', 'momo']) ok(await flip(k, true)); }
+});
+test('finishing a profile asks only for what is switched on; ID and SSN stay encrypted', async () => {
+  const c = await customer(false); for (const k of ['phone', 'address', 'dateOfBirth']) ok(await flip(k, false)); for (const k of ['ssn', 'idDocument']) ok(await flip(k, true));
+  try {
+    assert.deepEqual(ok(await c.get('/me')).ask, { phone: false, address: false, dateOfBirth: false, ssn: true, idDocument: true });
+    const full = { ssn: '219-09-9999', idType: 'State ID', idFront: JPG, idBack: JPG };
+    for (const [o, f] of [[{ ssn: '000-12-3456' }, 'ssn'], [{ ssn: undefined }, 'ssn'], [{ idFront: undefined }, 'idFront'], [{ idBack: '' }, 'idBack']] as const) { const r = await c.post('/kyc', { ...full, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
+    err(await c.post('/kyc', { ...full, idFront: Buffer.from('<svg onload=x>').toString('base64') }), 400); ok(await c.post('/kyc', full));
+    const raw = JSON.stringify(await many(pool, 'SELECT k.*, f.data_enc FROM kyc_records k JOIN identity_files f ON f.kyc_id=k.id WHERE k.user_id=$1', [c.id])); assert.ok(!raw.includes('219099999') && !raw.includes(JPG.slice(0, 20)));
+    const seen = await A.compliance.get('/customers/' + c.id), k = ok(seen).kyc[0]; assert.equal(k.ssn_last4, '9999'); assert.ok(!JSON.stringify(seen.data).includes('ssn_enc":"')); assert.deepEqual(k.files.map((f: any) => f.side), ['front', 'back']);
+    const file = `/customers/${c.id}/files/${k.files[0].id}`, img = await A.compliance.get(file); assert.equal(img.headers.get('content-type'), 'image/jpeg'); assert.equal(img.headers.get('cache-control'), 'no-store'); err(await A.support.get(file), 403); err(await c.get('/admin' + file), 401);
+    const s = ok(await A.support.get('/customers/' + c.id)).kyc[0]; assert.equal(s.ssn_last4, null); assert.deepEqual(s.files, []); assert.ok(ok(await A.super_admin.get('/audit?q=id_viewed')).rows.length);
+  } finally { for (const k of ['phone', 'address', 'dateOfBirth']) ok(await flip(k, true)); for (const k of ['ssn', 'idDocument']) ok(await flip(k, false)); }
+  const plain = await customer(false); ok(await plain.post('/kyc', { ...PROFILE, phone: '202-555-0123', ssn: '219099999', idFront: JPG })); assert.equal((await one(pool, 'SELECT ssn_enc FROM kyc_records WHERE user_id=$1', [plain.id])).ssn_enc, null, 'nothing is kept when it is off');
+  assert.equal(ok(await plain.get('/me')).user.phone, '+12025550123'); const dup = await customer(false), r = await dup.post('/kyc', { ...PROFILE, phone: '+1 (202) 555-0123' }); err(r, 409, 'exists'); assert.ok(r.data.error.fields.phone);
 });
 test('support: a message reaches staff, and the answer reaches the customer', async () => {
   const c = await customer(), other = await customer(); err(await c.post('/support', { topic: 'A payment', message: 'short' }), 400); ok(await c.post('/support', { topic: 'A payment', message: 'My payment has not arrived yet.' }));
@@ -311,7 +342,7 @@ test('a payment notice shows who, how much and the note, to both sides', async (
 });
 test('names, support details and email wording are all set by administrators', async () => {
   const put = (k: string, v: object) => A.super_admin.call('PUT', '/settings/' + k, v), x = new Client();
-  ok(await put('support', { email: 'help@test.example', phone: '', whatsapp: '+233 55 000 0000', address: '', hours: 'Every day' })); assert.equal(ok(await x.get('/config')).support.whatsapp, '+233 55 000 0000'); err(await put('support', { email: 'nope', phone: '', address: '', hours: '' }), 400);
+  ok(await put('support', { email: 'help@test.example', phone: '', whatsapp: '(202) 555-0147', address: '', hours: 'Every day' })); assert.equal(ok(await x.get('/config')).support.whatsapp, '(202) 555-0147'); err(await put('support', { email: 'nope', phone: '', address: '', hours: '' }), 400);
   ok(await put('institutions', { momo: ['Quick Cash'], bank: ['Harbour Bank'] })); const c = await customer(); assert.deepEqual(ok(await c.get('/payment-options')).institutions.bank, ['Harbour Bank']); err(await c.post('/transfers/resolve', { method: 'bank', account: '12345678', institution: 'National Bank' }), 400);
   err(await put('emails', { senderName: 'Bad <x@y.z>', footer: '' }), 400); ok(await put('emails', { senderName: 'Crestfield', footer: 'Hello' })); await pool.query(`DELETE FROM settings WHERE key IN ('support','institutions','emails')`);
 });

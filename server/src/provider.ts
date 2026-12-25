@@ -1,5 +1,5 @@
-// Payment provider boundary. Only the sandbox exists; a live adapter must implement the same
-// interface and report results through signed webhooks, never by touching the ledger.
+// Payment provider boundary. No provider is connected. An adapter sends outgoing payments and reports every
+// result to /api/webhooks/payments, signed. Until a report arrives a payment stays pending: nothing here settles one by itself.
 import { one, pool, tx, type Tx } from './db.ts';
 import { AppError, bad } from './errors.ts';
 import { sign, verifySignature, refCode } from './crypto.ts';
@@ -8,13 +8,9 @@ import { notify } from './notify.ts';
 import { getSetting } from './settings.ts';
 import { audit, SYSTEM } from './audit.ts';
 import { fmt } from './money.ts';
-/** What is really connected. Set one to true only in the change that adds its adapter: sign-up cannot open to the public before. */
-export const LIVE: { payments: boolean; identity: boolean } = { payments: false, identity: false };
 export interface PaymentProvider {
   name: string;
   lookup(method: 'momo' | 'bank', account: string, institution: string): Promise<{ name: string }>;
-  /** Outcome the provider will report for an outgoing payment. */
-  outcome(tx: any): 'success' | 'failed';
 }
 export const sandbox: PaymentProvider = {
   name: 'sandbox',
@@ -24,7 +20,6 @@ export const sandbox: PaymentProvider = {
     if (account.endsWith('9999')) throw new AppError(404, 'no_recipient', 'No account was found for those details.');
     return { name: `Account ending ${account.slice(-4)}` };
   },
-  outcome: t => String(t.metadata?.account ?? '').endsWith('0000') ? 'failed' : 'success',
 };
 /** Handles a signed provider callback. Safe to receive any number of times. */
 export async function handleWebhook(raw: string, ts: string, sig: string) {
@@ -51,13 +46,9 @@ async function settle(c: Tx, t: any, status: 'success' | 'failed', reason = 'Dec
   await notify(c, t.user_id, incoming ? (ok ? 'deposit' : 'deposit_failed') : !ok ? 'transfer_failed' : t.type === 'withdrawal' ? 'withdrawal' : 'transfer_sent', vars, '/activity/' + t.id);
   await audit(c, SYSTEM, `payment.${ok ? 'settled' : 'failed'}`, ['transaction', t.id], { reference: t.reference, reason: ok ? undefined : reason });
 }
-/** The sandbox signs and delivers its own callback through the same door a real provider would use. */
-export async function sandboxCallback(t: any, status: 'success' | 'failed', reason?: string) {
+/** Goes through the same signed door a provider uses. The app itself only ever reports a cancellation: success has to come from the provider. */
+export async function report(t: any, status: 'success' | 'failed', reason?: string) {
   const raw = JSON.stringify({ id: 'evt_' + refCode(16), providerRef: t.provider_ref, status, amount: t.amount, reason });
   const ts = String(Math.floor(Date.now() / 1000));
   return handleWebhook(raw, ts, sign(raw, ts));
-}
-export async function settlePending(minAgeSeconds = 3) {
-  const { rows } = await pool.query(`SELECT * FROM transactions WHERE status='pending' AND provider='sandbox' AND type<>'deposit' AND created_at < now()-make_interval(secs=>$1) LIMIT 100`, [minAgeSeconds]);
-  for (const t of rows) await sandboxCallback(t, sandbox.outcome(t), 'Recipient account rejected the payment').catch(e => console.error('settle', t.reference, e));
 }
