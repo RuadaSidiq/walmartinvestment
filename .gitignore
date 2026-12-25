@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+*.log
+.demo-credentials
+backups/
+e2e/shots/

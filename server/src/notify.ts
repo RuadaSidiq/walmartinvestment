@@ -1,0 +1,41 @@
+import { many, one, type Db } from './db.ts';
+import { BRAND, DEMO_LABEL } from './brand.ts';
+type T = [title: string, body: string, email: boolean, sms: boolean];
+export const templateDefaults: Record<string, T> = {
+  welcome: ['Welcome, {name}', 'Your account is open with a balance of zero. Verify your email and phone to raise your limits.', true, false],
+  kyc_approved: ['Identity check approved', 'Your limits have been raised and you can now invest.', true, true],
+  kyc_rejected: ['Identity check not approved', 'Reason: {reason}. You can submit again.', true, true],
+  deposit: ['Deposit completed', '{amount} was added to your wallet. Ref {ref}.', true, false],
+  deposit_failed: ['Deposit failed', 'Your deposit of {amount} did not go through. Ref {ref}.', true, false],
+  withdrawal: ['Withdrawal completed', '{amount} was sent to {to}. Ref {ref}.', true, true],
+  transfer_sent: ['Transfer sent', '{amount} was sent to {to}. Ref {ref}.', true, false],
+  transfer_received: ['Money received', '{from} sent you {amount}. Ref {ref}.', true, true],
+  transfer_failed: ['Payment failed and refunded', '{amount} to {to} failed. The amount and fee are back in your wallet. Ref {ref}.', true, true],
+  funds_received: ['Demo funds received', '{amount} was added to your wallet by the platform team. Ref {ref}.', true, true],
+  funds_removed: ['Wallet adjusted', '{amount} was taken from your wallet by the platform team. Reason: {reason}. Ref {ref}.', true, true],
+  opportunity: ['New opportunity: {product}', 'A new product is open in the marketplace. Read its terms and risks before investing.', true, false],
+  investment_confirmed: ['Investment confirmed', '{amount} is now invested in {product}. Matures {date}.', true, false],
+  investment_pending: ['Investment under review', 'Your {amount} application for {product} is awaiting approval. The money is on hold.', true, false],
+  investment_rejected: ['Investment not approved', 'Your {amount} for {product} is back in your wallet. Reason: {reason}.', true, true],
+  investment_exit: ['Early withdrawal completed', '{amount} from {product} is back in your wallet.', true, false],
+  maturity_soon: ['Maturity coming up', '{product} matures on {date}.', true, false],
+  payout: ['Payout credited', '{amount} from {product} is in your wallet. Ref {ref}.', true, true],
+  payout_failed: ['Payout delayed', 'A payout from {product} could not be completed yet. Our team is reviewing it.', true, false],
+  security: ['Security alert', '{event}. If this was not you, contact support.', true, true],
+};
+const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
+export async function notify(c: Db, userId: string, kind: keyof typeof templateDefaults | string, vars: Record<string, string> = {}, link?: string) {
+  const t = await one(c, 'SELECT * FROM notification_templates WHERE kind=$1', [kind]);
+  const d = templateDefaults[kind];
+  const title = fill(t?.title ?? d[0], vars), body = fill(t?.body ?? d[1], vars);
+  await c.query('INSERT INTO notifications(user_id,kind,title,body,link) VALUES ($1,$2,$3,$4,$5)', [userId, kind, title, body, link ?? null]);
+  const u = await one(c, 'SELECT email, phone FROM users WHERE id=$1', [userId]);
+  if (t?.email ?? d[2]) await outbox(c, 'email', u.email, title, body);
+  if (t?.sms ?? d[3]) await outbox(c, 'sms', u.phone, null, `${title}: ${body}`);
+}
+export const outbox = (c: Db, channel: 'email' | 'sms', to: string, subject: string | null, body: string) =>
+  c.query('INSERT INTO message_outbox(channel,recipient,subject,body) VALUES ($1,$2,$3,$4)', [channel, to, subject && `[${BRAND}] ${subject}`, `${body}\n\n${DEMO_LABEL}.`]);
+export async function templates(c: Db) {
+  const saved = Object.fromEntries((await many(c, 'SELECT * FROM notification_templates')).map(t => [t.kind, t]));
+  return Object.entries(templateDefaults).map(([kind, d]) => saved[kind] ?? { kind, title: d[0], body: d[1], email: d[2], sms: d[3] });
+}

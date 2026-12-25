@@ -1,0 +1,222 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { many, one, pool, tx, type Tx } from './db.ts';
+import { actor, clearSession, customerAuth, hit, limit, loadSession, parse, startSession, text, uuid } from './http.ts';
+import { AppError, bad, conflict } from './errors.ts';
+import { checkTotp, codeHash, decrypt, encrypt, hashSecret, newTotpSecret, numericCode, refCode, verifySecret } from './crypto.ts';
+import { audit } from './audit.ts';
+import { notify, outbox } from './notify.ts';
+import { walletCode } from './ledger.ts';
+import { BRAND } from './brand.ts';
+import { getSetting } from './settings.ts';
+
+export const passwordRule = z.string().min(10, 'Use at least 10 characters').max(128).refine(p => /[a-z]/i.test(p) && /\d/.test(p), 'Use letters and at least one number');
+const pinRule = z.string().regex(/^\d{4}$/, 'The PIN is 4 digits').refine(p => !/^(\d)\1{3}$/.test(p) && !'0123456789'.includes(p) && !'9876543210'.includes(p), 'Choose a PIN that is harder to guess');
+const phoneRule = z.string().transform(s => s.replace(/[\s()-]/g, '')).pipe(z.string().regex(/^\+?\d{9,15}$/, 'Enter a valid phone number'));
+export const newCustomer = z.object({
+  firstName: text(1, 60, 'First name'), lastName: text(1, 60, 'Last name'),
+  email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200), phone: phoneRule, password: passwordRule,
+});
+export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer>, demo = false) {
+  if (await one(c, 'SELECT 1 FROM users WHERE email=$1 OR phone=$2', [d.email, d.phone])) throw conflict('An account already uses that email or phone number.', 'exists');
+  const u = await one(c, 'INSERT INTO users(email,phone,password_hash,is_demo) VALUES ($1,$2,$3,$4) RETURNING *', [d.email, d.phone, await hashSecret(d.password), demo]);
+  await c.query('INSERT INTO customer_profiles(user_id,first_name,last_name,account_number) VALUES ($1,$2,$3,$4)', [u.id, d.firstName, d.lastName, 'CF' + refCode(8)]);
+  const a = await one(c, `INSERT INTO ledger_accounts(code,name,type,normal_side) VALUES ($1,$2,'liability','C') RETURNING id`, [walletCode(u.id), 'Customer wallet']);
+  await c.query('INSERT INTO wallets(user_id,ledger_account_id) VALUES ($1,$2)', [u.id, a.id]);
+  await notify(c, u.id, 'welcome', { name: d.firstName }, '/profile');
+  return u;
+}
+async function issueCode(c: Tx, user: { id: string; email: string; phone: string }, purpose: 'email' | 'phone' | 'reset') {
+  const code = numericCode();
+  await c.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL', [user.id, purpose]);
+  await c.query(`INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES ($1,$2,$3,now()+interval '15 minutes')`, [user.id, purpose, codeHash(user.id + purpose + code)]);
+  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone : user.email, 'Your code', `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`);
+  return code;
+}
+async function useCode(userId: string, purpose: string, code: string) {
+  const r = await one(pool, `UPDATE verification_codes SET attempts=attempts+1 WHERE id=(SELECT id FROM verification_codes
+    WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL AND expires_at>now() AND attempts<5 ORDER BY id DESC LIMIT 1) RETURNING *`, [userId, purpose]);
+  const ok = r && r.code_hash === codeHash(userId + purpose + code) && (await pool.query('UPDATE verification_codes SET used_at=now() WHERE id=$1 AND used_at IS NULL', [r.id])).rowCount;
+  if (!ok) throw bad('That code is wrong or has expired.', 'bad_code');
+}
+export const safeUser = (u: any) => ({
+  id: u.id, email: u.email, phone: u.phone, firstName: u.first_name, lastName: u.last_name, accountNumber: u.account_number, kycStatus: u.kyc_status,
+  emailVerified: !!u.email_verified_at, phoneVerified: !!u.phone_verified_at, hasPin: !!u.pin_hash, totpEnabled: u.totp_enabled, level: levelOf(u),
+});
+export const levelOf = (u: any) => u.kyc_status === 'approved' ? 2 : u.email_verified_at && u.phone_verified_at ? 1 : 0;
+
+/** Shared password step for customers and administrators, with lockout. */
+export async function passwordLogin(table: 'users' | 'admin_users', email: string, password: string) {
+  const u = await one(pool, `SELECT * FROM ${table} WHERE email=$1`, [email]);
+  const wrong = new AppError(401, 'bad_login', 'Email or password is incorrect.');
+  if (!u) { await hashSecret(password); throw wrong; } // same work either way
+  if (u.locked_until && new Date(u.locked_until) > new Date()) throw new AppError(423, 'locked', 'Too many failed sign-ins. Try again in 15 minutes.');
+  if (!await verifySecret(password, u.password_hash)) {
+    await pool.query(`UPDATE ${table} SET failed_logins = CASE WHEN failed_logins>=4 THEN 0 ELSE failed_logins+1 END,
+      locked_until = CASE WHEN failed_logins>=4 THEN now()+interval '15 minutes' END WHERE id=$1`, [u.id]);
+    throw wrong;
+  }
+  await pool.query(`UPDATE ${table} SET failed_logins=0, locked_until=NULL WHERE id=$1`, [u.id]);
+  return u;
+}
+export async function useTotp(table: 'users' | 'admin_users', id: string, code: string) {
+  hit('totp:' + id, 8, 600);
+  const u = await one(pool, `SELECT totp_secret_enc, totp_last_step FROM ${table} WHERE id=$1`, [id]);
+  const step = u?.totp_secret_enc ? checkTotp(decrypt(u.totp_secret_enc), code, u.totp_last_step) : 0;
+  const ok = step && (await pool.query(`UPDATE ${table} SET totp_last_step=$2 WHERE id=$1 AND totp_last_step<$2`, [id, step])).rowCount;
+  if (!ok) throw bad('That authenticator code is not correct.', 'bad_code');
+}
+export function totpRoutes(r: Router, table: 'users' | 'admin_users', who: (req: any) => any) {
+  const code = z.object({ code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') });
+  r.post('/security/totp/setup', async (req, res) => {
+    const u = who(req);
+    if (u.totp_enabled) throw conflict('Two-factor sign-in is already on.');
+    const secret = newTotpSecret();
+    await pool.query(`UPDATE ${table} SET totp_secret_enc=$2, totp_last_step=0 WHERE id=$1 AND NOT totp_enabled`, [u.id, encrypt(secret)]);
+    res.json({ secret, uri: `otpauth://totp/${encodeURIComponent(BRAND + ':' + u.email)}?secret=${secret}&issuer=${encodeURIComponent(BRAND)}` });
+  });
+  for (const on of [true, false]) r.post('/security/totp/' + (on ? 'enable' : 'disable'), async (req, res) => {
+    const u = who(req);
+    if (u.totp_enabled === on) throw conflict('Nothing to change.');
+    await useTotp(table, u.id, parse(code, req.body).code);
+    await pool.query(`UPDATE ${table} SET totp_enabled=$2, totp_secret_enc = CASE WHEN $2 THEN totp_secret_enc END WHERE id=$1`, [u.id, on]);
+    await audit(pool, actor(req), on ? 'security.totp_enabled' : 'security.totp_disabled');
+    if (table === 'users') await notify(pool, u.id, 'security', { event: `Two-factor sign-in was turned ${on ? 'on' : 'off'}` });
+    res.json({ ok: true });
+  });
+}
+
+export const authRoutes = Router();
+const r = authRoutes;
+r.post('/register', limit('register', 10, 3600), async (req, res) => {
+  const d = parse(newCustomer, req.body);
+  const u = await tx(async c => { const u = await createCustomer(c, d); await audit(c, { type: 'customer', id: u.id, ip: req.ip }, 'customer.registered', ['customer', u.id]); return u; });
+  await startSession(res, req, pool, 'c', u.id, false);
+  res.status(201).json({ ok: true });
+});
+r.post('/login', limit('login', 30, 900), async (req, res) => {
+  const d = parse(z.object({ email: z.string().trim().toLowerCase(), password: z.string().min(1, 'Enter your password').max(128) }), req.body);
+  const u = await passwordLogin('users', d.email, d.password);
+  if (u.status !== 'active') throw new AppError(403, 'suspended', 'This account is suspended. Contact support.');
+  await startSession(res, req, pool, 'c', u.id, u.totp_enabled);
+  if (!u.totp_enabled) { await audit(pool, { type: 'customer', id: u.id, ip: req.ip }, 'customer.login'); }
+  res.json({ mfaRequired: u.totp_enabled });
+});
+r.post('/login/totp', limit('totp', 20, 900), async (req, res) => {
+  const s = await loadSession(req, 'c');
+  if (!s?.mfa_pending) throw new AppError(401, 'unauthenticated', 'Please sign in again.');
+  await useTotp('users', s.user_id!, String(req.body?.code ?? ''));
+  await pool.query('DELETE FROM sessions WHERE token_hash=$1', [s.token_hash]);
+  await startSession(res, req, pool, 'c', s.user_id!, false);
+  await audit(pool, { type: 'customer', id: s.user_id, ip: req.ip }, 'customer.login', undefined, { mfa: true });
+  res.json({ ok: true });
+});
+r.post('/logout', async (req, res) => {
+  const s = await loadSession(req, 'c');
+  if (s) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [s.token_hash]);
+  clearSession(res, 'c'); res.json({ ok: true });
+});
+r.post('/password/forgot', limit('forgot', 5, 900), async (req, res) => {
+  const { email } = parse(z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email address') }), req.body);
+  const u = await one(pool, 'SELECT * FROM users WHERE email=$1', [email]);
+  if (u) await tx(c => issueCode(c, u, 'reset'));
+  res.json({ ok: true }); // identical whether or not the account exists
+});
+r.post('/password/reset', limit('reset', 10, 900), async (req, res) => {
+  const d = parse(z.object({ email: z.string().trim().toLowerCase(), code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code'), password: passwordRule }), req.body);
+  const u = await one(pool, 'SELECT id FROM users WHERE email=$1', [d.email]);
+  if (!u) throw bad('That code is wrong or has expired.', 'bad_code');
+  await useCode(u.id, 'reset', d.code);
+  const h = await hashSecret(d.password);
+  await tx(async c => {
+    await c.query('UPDATE users SET password_hash=$2, failed_logins=0, locked_until=NULL WHERE id=$1', [u.id, h]);
+    await c.query('DELETE FROM sessions WHERE user_id=$1', [u.id]);
+    await notify(c, u.id, 'security', { event: 'Your password was reset and all devices were signed out' });
+    await audit(c, { type: 'customer', id: u.id, ip: req.ip }, 'customer.password_reset');
+  });
+  res.json({ ok: true });
+});
+
+export const profileRoutes = Router();
+const p = profileRoutes;
+p.use(customerAuth);
+p.get('/me', async (req, res) => {
+  const s = await allLevels();
+  const prof = await one(pool, 'SELECT date_of_birth, address, city, country FROM customer_profiles WHERE user_id=$1', [req.user.id]);
+  const unread = (await one(pool, 'SELECT count(*) n FROM notifications WHERE user_id=$1 AND read_at IS NULL', [req.user.id])).n;
+  const kyc = await one(pool, 'SELECT status, reason, document_type, created_at FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [req.user.id]);
+  const lv = levelOf(req.user);
+  res.json({ user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, levels: s,
+    limits: { perTx: req.user.per_tx_limit_override ?? s[lv].perTx, daily: req.user.daily_limit_override ?? s[lv].daily } });
+});
+const allLevels = () => getSetting('levels');
+p.patch('/me', async (req, res) => {
+  const d = parse(z.object({ firstName: text(1, 60, 'First name'), lastName: text(1, 60, 'Last name'), dateOfBirth: z.string().regex(/^\d{4}-\d\d-\d\d$/, 'Enter a date').nullable(), address: z.string().max(200).nullable(), city: z.string().max(80).nullable(), country: z.string().max(80).nullable() }), req.body);
+  if (req.user.kyc_status === 'approved' && (d.firstName !== req.user.first_name || d.lastName !== req.user.last_name)) throw conflict('Your name is locked after identity verification. Contact support to change it.');
+  await pool.query('UPDATE customer_profiles SET first_name=$2,last_name=$3,date_of_birth=$4,address=$5,city=$6,country=$7 WHERE user_id=$1', [req.user.id, d.firstName, d.lastName, d.dateOfBirth, d.address, d.city, d.country]);
+  await audit(pool, actor(req), 'customer.profile_updated');
+  res.json({ ok: true });
+});
+p.post('/verify/:what/send', async (req, res) => {
+  const what = parse(z.enum(['email', 'phone']), req.params.what);
+  hit('verify:' + req.user.id, 6, 900);
+  // No email or SMS provider is connected, so the signed-in owner is shown their own code.
+  res.json({ demoCode: await tx(c => issueCode(c, req.user, what)) });
+});
+p.post('/verify/:what/confirm', async (req, res) => {
+  const what = parse(z.enum(['email', 'phone']), req.params.what);
+  await useCode(req.user.id, what, String(req.body?.code ?? ''));
+  await pool.query(`UPDATE users SET ${what}_verified_at=now() WHERE id=$1`, [req.user.id]);
+  await audit(pool, actor(req), `customer.${what}_verified`);
+  res.json({ ok: true });
+});
+p.post('/security/pin', async (req, res) => {
+  const d = parse(z.object({ pin: pinRule, password: z.string().max(128) }), req.body);
+  hit('pin:' + req.user.id, 8, 900);
+  if (!await verifySecret(d.password, req.user.password_hash)) throw new AppError(403, 'wrong_password', 'Your password is not correct.');
+  await pool.query('UPDATE users SET pin_hash=$2, failed_pins=0, pin_locked_until=NULL WHERE id=$1', [req.user.id, await hashSecret(d.pin)]);
+  await notify(pool, req.user.id, 'security', { event: 'Your transaction PIN was set' });
+  await audit(pool, actor(req), 'security.pin_set');
+  res.json({ ok: true });
+});
+p.post('/security/password', async (req, res) => {
+  const d = parse(z.object({ current: z.string().max(128), password: passwordRule }), req.body);
+  hit('pw:' + req.user.id, 8, 900);
+  if (!await verifySecret(d.current, req.user.password_hash)) throw new AppError(403, 'wrong_password', 'Your current password is not correct.');
+  const h = await hashSecret(d.password);
+  await tx(async c => {
+    await c.query('UPDATE users SET password_hash=$2 WHERE id=$1', [req.user.id, h]);
+    await c.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, req.session!.token_hash]);
+    await notify(c, req.user.id, 'security', { event: 'Your password was changed' });
+    await audit(c, actor(req), 'security.password_changed');
+  });
+  res.json({ ok: true });
+});
+totpRoutes(p, 'users', req => req.user);
+p.get('/security/sessions', async (req, res) => res.json({
+  sessions: (await many(pool, 'SELECT token_hash, ip, user_agent, created_at, last_seen_at FROM sessions WHERE user_id=$1 AND expires_at>now() ORDER BY last_seen_at DESC', [req.user.id]))
+    .map(s => ({ id: s.token_hash.slice(0, 16), ip: s.ip, userAgent: s.user_agent, createdAt: s.created_at, lastSeen: s.last_seen_at, current: s.token_hash === req.session!.token_hash })),
+  passkeys: await many(pool, 'SELECT id, name, created_at FROM passkeys WHERE user_id=$1', [req.user.id]),
+}));
+p.delete('/security/sessions', async (req, res) => {
+  await pool.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, req.session!.token_hash]);
+  await audit(pool, actor(req), 'security.sessions_revoked'); res.json({ ok: true });
+});
+p.post('/kyc', async (req, res) => {
+  const k = await getSetting('kyc');
+  const d = parse(z.object({ documentType: z.string().refine(v => k.documentTypes.includes(v), 'Choose a document type') }), req.body);
+  if (['pending', 'approved'].includes(req.user.kyc_status)) throw conflict('Your identity check is already ' + req.user.kyc_status + '.');
+  if (levelOf(req.user) < 1) throw conflict('Verify your email and phone first.', 'contact_unverified');
+  const prof = await one(pool, 'SELECT * FROM customer_profiles WHERE user_id=$1', [req.user.id]);
+  if (!prof.date_of_birth || !prof.address || !prof.country) throw conflict('Add your date of birth, address and country to your profile first.', 'profile_incomplete');
+  await tx(async c => {
+    // The demo never collects real identity documents: the number is generated here.
+    const k = await one(c, 'INSERT INTO kyc_records(user_id,document_type,document_number_enc) VALUES ($1,$2,$3) RETURNING id', [req.user.id, d.documentType, encrypt('TEST-' + refCode(8))]);
+    await c.query(`UPDATE customer_profiles SET kyc_status='pending' WHERE user_id=$1`, [req.user.id]);
+    await audit(c, actor(req), 'kyc.submitted', ['kyc', k.id]);
+  });
+  res.status(201).json({ ok: true });
+});
+p.get('/notifications', async (req, res) => res.json({ rows: await many(pool, 'SELECT * FROM notifications WHERE user_id=$1 ORDER BY id DESC LIMIT 100', [req.user.id]) }));
+p.post('/notifications/read', async (req, res) => { await pool.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL', [req.user.id]); res.json({ ok: true }); });
+export { pinRule, uuid };
