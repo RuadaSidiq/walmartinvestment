@@ -220,8 +220,24 @@ r.get('/treasury', can('treasury.view'), async (_req, res) => res.json({
   sent: (await one(pool, `SELECT coalesce(sum(CASE WHEN type='treasury_credit' THEN amount ELSE -amount END),0) n FROM transactions WHERE type IN ('treasury_credit','treasury_debit')`)).n,
   pools: (await one(pool, `SELECT coalesce(sum(balance),0) n FROM ledger_accounts WHERE code LIKE 'pool:%'`)).n,
   approvals: await many(pool, `SELECT q.*, a.name requested_name, b.name decided_name, p.first_name||' '||p.last_name customer FROM approval_requests q JOIN admin_users a ON a.id=q.requested_by LEFT JOIN admin_users b ON b.id=q.decided_by JOIN customer_profiles p ON p.user_id=(q.payload->>'userId')::uuid ORDER BY (q.status='pending') DESC, q.created_at DESC LIMIT 50`),
-  recent: await many(pool, `SELECT t.id, t.reference, t.type, t.amount, t.created_at, t.metadata->>'note' note, a.name admin, p.first_name||' '||p.last_name customer FROM transactions t LEFT JOIN admin_users a ON a.id=t.created_by_admin LEFT JOIN customer_profiles p ON p.user_id=t.user_id WHERE t.type IN ('treasury_credit','treasury_debit','pool_funding','opening') ORDER BY t.created_at DESC LIMIT 50`),
+  recent: await many(pool, `SELECT t.id, t.reference, t.type, t.amount, t.created_at, t.metadata->>'note' note, a.name admin, p.first_name||' '||p.last_name customer FROM transactions t LEFT JOIN admin_users a ON a.id=t.created_by_admin LEFT JOIN customer_profiles p ON p.user_id=t.user_id WHERE t.type IN ('treasury_credit','treasury_debit','pool_funding','opening','treasury_topup') ORDER BY t.created_at DESC LIMIT 50`),
 }));
+r.post('/treasury/topup', can('treasury.topup'), async (req, res) => {
+  const d = parse(z.object({ amount, reason }), req.body), reference = 'CF-TOP-' + sha256(req.admin.id + idemKey(req)).slice(0, 12).toUpperCase();
+  const balance = await tx(async c => {
+    await lock(c, 'adj', reference);
+    const done = await one(c, 'SELECT amount FROM transactions WHERE reference=$1', [reference]);
+    if (done && done.amount !== d.amount) throw conflict('That request key was already used.', 'idempotency_mismatch');
+    if (!done) {
+      const t = await insertTx(c, { type: 'treasury_topup', kind: 'TOP', reference, status: 'completed', amount: d.amount, admin: req.admin.id, description: 'Simulated treasury top-up', metadata: { note: d.reason } });
+      await post(c, t.id, 'Simulated treasury top-up: ' + d.reason, [[ACC.cash, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
+      if (await balanceOf(c, ACC.cash) > 1e15) throw conflict('The demo treasury can hold up to $10 trillion.'); // keeps every total exact
+      await audit(c, actor(req), 'treasury.topped_up', ['transaction', t.id], { amount: d.amount, reference, reason: d.reason });
+    }
+    return balanceOf(c, ACC.treasury);
+  });
+  res.status(201).json({ balance, reference });
+});
 r.post('/treasury/move', can('treasury.send'), async (req, res) => {
   const d = parse(z.object({ userId: z.string().uuid('Choose a customer'), direction: z.enum(['credit', 'debit']), amount, reason: text(5, 300, 'Reason') }), req.body);
   const key = idemKey(req), reference = 'CF-ADJ-' + sha256(req.admin.id + key).slice(0, 12).toUpperCase();

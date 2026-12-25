@@ -9,6 +9,7 @@ export const PERMISSIONS: Record<string, string> = {
   'treasury.view': 'View the demo treasury',
   'treasury.send': 'Send demo funds to customers and prepare adjustments',
   'treasury.approve': 'Approve large treasury movements prepared by someone else',
+  'treasury.topup': 'Add simulated money to the demo treasury',
   'transactions.view': 'View all transactions',
   'transactions.reconcile': 'Reconcile external payments',
   'products.view': 'View investment products',
@@ -32,8 +33,8 @@ export const PERMISSIONS: Record<string, string> = {
 const all = Object.keys(PERMISSIONS), views = all.filter(p => p.endsWith('.view') && p !== 'outbox.view');
 export const ROLES: Record<string, [string, string, string[]]> = {
   super_admin: ['Super Administrator', 'Full control of the platform', all],
-  // Same powers, but admin.ts stops it touching the two top roles.
-  sub_super_admin: ['Sub Super Administrator', 'Full control, except adding, changing or removing Super and Sub Super Administrators', all],
+  // Cannot add to the treasury, and admin.ts stops it touching the two top roles.
+  sub_super_admin: ['Sub Super Administrator', 'Full control, except adding to the treasury and managing Super and Sub Super Administrators', all.filter(p => p !== 'treasury.topup')],
   finance: ['Finance Administrator', 'Treasury, payments, payouts and reports', ['overview.view', 'customers.view', 'treasury.view', 'treasury.send', 'treasury.approve', 'transactions.view', 'transactions.reconcile', 'products.view', 'investments.view', 'returns.view', 'returns.calculate', 'returns.fund', 'payouts.approve', 'payouts.release', 'reports.view', 'reports.export']],
   investment_manager: ['Investment Manager', 'Products, applications and returns', ['overview.view', 'customers.view', 'products.view', 'products.manage', 'products.publish', 'investments.view', 'investments.approve', 'returns.view', 'returns.calculate', 'payouts.approve', 'reports.view']],
   support: ['Customer Support', 'Help customers with read-only access', ['overview.view', 'customers.view', 'transactions.view', 'products.view', 'investments.view']],

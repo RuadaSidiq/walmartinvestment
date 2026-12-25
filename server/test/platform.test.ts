@@ -277,3 +277,9 @@ test('phone notifications go only to real push services and dead ones are droppe
   const b = await customer(); ok(await sub(good, b)); await fund(a, 5_000); await deliverPush(async () => { throw new Error('went to the previous owner of this phone'); });
   await fund(b, 5_000); await deliverPush(async () => { throw Object.assign(new Error('gone'), { statusCode: 410 }); }); assert.ok(!await one(pool, 'SELECT 1 FROM push_subscriptions WHERE endpoint=$1', [good]));
 });
+test('only a super administrator can add to the treasury, once per request, on the record', async () => {
+  const bal = async () => ok(await A.super_admin.get('/treasury')).balance, before = await bal(), h = { 'idempotency-key': crypto.randomUUID() }, body = { amount: 10_000_000_000, reason: 'More demo money' };
+  assert.equal(ok(await A.super_admin.post('/treasury/topup', body, h)).balance, before + body.amount); ok(await A.super_admin.post('/treasury/topup', body, h)); assert.equal(await bal(), before + body.amount);
+  for (const w of ['finance', 'auditor']) err(await A[w].post('/treasury/topup', body), 403); const S = new Client('/admin'); await pool.query(`INSERT INTO admin_users(email,name,role_id,password_hash) VALUES ('sub2@test.example','Sub','sub_super_admin',$1)`, [await hashSecret(PW)]); ok(await S.post('/login', { email: 'sub2@test.example', password: PW })); err(await S.post('/treasury/topup', body), 403);
+  err(await A.super_admin.post('/treasury/topup', { ...body, reason: '' }), 400); assert.ok(ok(await A.super_admin.get('/audit?q=topped')).rows.length); assert.ok((await ledgerHealth()).ok);
+});

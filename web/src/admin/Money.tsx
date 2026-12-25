@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, newKey, useAction, useApi } from '../shared/api.ts';
-import { amountError, Button, ErrorNote, Field, Form, Loaded, MoneyInput, Notice, Rows, Status, useDebounced, useToast } from '../shared/ui.tsx';
+import { amountError, Button, ErrorNote, Field, Form, Loaded, Modal, MoneyInput, Notice, Rows, Status, useDebounced, useToast } from '../shared/ui.tsx';
 import { cents, money, nice, time, TX } from '../shared/format.ts';
 import { useAdmin } from './App.tsx';
 import { Act, Ask, Head, List, Table } from './kit.tsx';
@@ -17,10 +17,15 @@ export function SendFunds({ customer, done }: { customer?: Who; done: () => void
     <div className="two"><Field label="Direction"><select value={dir} onChange={e => setDir(e.target.value)}><option value="credit">Send to customer</option><option value="debit">Take back from customer</option></select></Field><Field label="Reason" error={a.error?.fields.reason}><input value={reason} onChange={e => setReason(e.target.value)} /></Field></div>
     {large && <Notice>Amounts of {money(me.approvals.treasuryThreshold)} or more wait for a second administrator.</Notice>}<ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={!to || !c || reason.trim().length < 5}>{large ? 'Request approval' : dir === 'credit' ? 'Send demo funds' : 'Take back funds'}</Button></Form>;
 }
+function TopUp({ balance, close, done }: { balance: number; close: () => void; done: () => void }) {
+  const a = useAction(), toast = useToast(), [amt, setAmt] = useState(''), [reason, setReason] = useState(''), [key, setKey] = useState(newKey), c = cents(amt);
+  useEffect(() => setKey(newKey()), [amt, reason]);
+  return <Modal title="Add to the treasury" onClose={close}><Form onSubmit={() => a.run(async () => { await api('/admin/treasury/topup', { key, body: { amount: c, reason } }); toast(`${money(c!)} added to the treasury`); done(); close(); })}><p>This adds simulated money. It is recorded in the ledger and the audit log with your name.</p><Field label="Amount to add" error={a.error?.fields.amount ?? amountError(amt)} hint={c ? `New balance ${money(balance + c)}` : `Balance now ${money(balance)}`}><MoneyInput big autoFocus value={amt} onChange={setAmt} /></Field><Field label="Reason for adding" error={a.error?.fields.reason}><input value={reason} onChange={e => setReason(e.target.value)} /></Field><ErrorNote e={a.error} /><Button type="submit" busy={a.busy} disabled={!c || reason.trim().length < 5}>Add to treasury</Button></Form></Modal>;
+}
 export function Treasury() {
-  const q = useApi('/admin/treasury'), { can, me } = useAdmin();
+  const q = useApi('/admin/treasury'), { can, me } = useAdmin(), [top, setTop] = useState(false);
   return <Loaded q={q}>{d => <div className="stack"><Head title="Send demo funds" note="The treasury is simulated. Every movement is posted to the ledger with your name and reason." />
-    <div className="split even"><section className="treasury"><small>Demo treasury</small><strong className="num">{money(d.balance)}</strong><Rows items={[['Sent to customers, net', money(d.sent)], ['Held in returns pools', money(d.pools)]]} /></section>{can('treasury.send') ? <SendFunds done={q.reload} /> : <p className="mute">Your role can view the treasury but not send from it.</p>}</div>
+    <div className="split even"><section className="treasury"><small>Demo treasury</small><strong className="num">{money(d.balance)}</strong><Rows items={[['Sent to customers, net', money(d.sent)], ['Held in returns pools', money(d.pools)]]} />{can('treasury.topup') && <Button kind="accent" onClick={() => setTop(true)}>Increase balance</Button>}</section>{top && <TopUp balance={d.balance} close={() => setTop(false)} done={q.reload} />}{can('treasury.send') ? <SendFunds done={q.reload} /> : <p className="mute">Your role can view the treasury but not send from it.</p>}</div>
     <section className="card"><h2>Approval queue</h2><Table rows={d.approvals} empty="No requests" cols={[{ h: 'Requested', v: r => <>{time(r.created_at)}<small>{r.reference}</small></> }, { h: 'Customer', v: r => r.customer }, { h: 'Amount', n: true, v: r => (r.kind === 'treasury_debit' ? '-' : '') + money(r.payload.amount) }, { h: 'Reason', v: r => r.reason }, { h: 'Prepared by', v: r => r.requested_name }, { h: 'Decision', v: r => r.status !== 'pending' ? <><Status s={r.status} /><small>{r.decided_name}</small></> : !can('treasury.approve') ? <Status s="pending" /> : r.requested_by === me.id ? <small>Needs another administrator</small> : <div className="row nowrap"><Act kind="primary" path={'/treasury/approvals/' + r.id} body={{ approve: true }} ok="Approved and sent" done={q.reload}>Approve</Act><Act path={'/treasury/approvals/' + r.id} body={{ approve: false }} ok="Rejected" done={q.reload}>Reject</Act></div> }]} /></section>
     <section className="card"><h2>Movements</h2><Table rows={d.recent} to={r => can('transactions.view') ? '/transactions/' + r.id : null} cols={[{ h: 'Date', v: r => time(r.created_at) }, { h: 'Type', v: r => <>{TX[r.type]}<small>{r.reference}</small></> }, { h: 'Customer', v: r => r.customer ?? '' }, { h: 'Note', v: r => r.note ?? '' }, { h: 'By', v: r => r.admin ?? 'System' }, { h: 'Amount', n: true, v: r => money(r.amount) }]} /></section></div>}</Loaded>;
 }

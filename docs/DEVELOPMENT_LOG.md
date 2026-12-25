@@ -39,7 +39,8 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - **Pictures** are cropped and re-encoded on the phone, and the server strips metadata again. Sample people have drawn portraits (`web/public/people`), not photos of anyone.
 - **Phone app:** installable, with its own number pad, bottom-sheet dialogs and phone notifications through the browser's push service. The service worker stores only the app's own files, never anything from `/api` or the admin area.
 - **Staff control:** six limits per level or per account (one payment, sent per day, sends per day, one withdrawal, withdrawn per day, most the account can hold), five feature switches, and audited account actions. Balances still move only through the ledger.
-- **Sub Super Administrator:** full powers, except over the two top roles.
+- **Sub Super Administrator:** full powers, except over the two top roles and adding to the treasury.
+- **Treasury top-up:** a Super Administrator can add simulated money, with a reason, as a balanced ledger entry.
 
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The demo label cannot be turned off either.
