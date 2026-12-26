@@ -16,7 +16,7 @@ const seeded = spawnSync('node', ['server/src/seed.ts'], { env, encoding: 'utf8'
 // The sample people stand in for real sign-ups here, so they may be found by name.
 let code; { const d = new pg.Client(db); await d.connect(); await d.query('UPDATE users SET is_demo=false'); code = (await d.query(`SELECT value->>'code' code FROM settings WHERE key='access'`)).rows[0].code; await d.end(); }
 const text = readFileSync(cred, 'utf8'); rmSync(cred); const adminPw = text.match(/Admin password.*: (.+)/)[1];
-const server = spawn('node', ['server/src/index.ts'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+const server = spawn('node', [process.env.E2E_SERVER ?? 'server/src/index.ts'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
 for (let i = 0; i < 50; i++) { if (await fetch(base + '/api/health').then(r => r.ok, () => false)) break; await new Promise(r => setTimeout(r, 200)); }
 mkdirSync('e2e/shots', { recursive: true });
 const browser = await chromium.launch(), errors = []; let current, n = 0;

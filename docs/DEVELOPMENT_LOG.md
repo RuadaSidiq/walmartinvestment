@@ -60,6 +60,9 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - Nobody can add or withdraw money while no bank is connected, and the screens say so. The old button that completed a deposit by itself is gone, and so is the timer that completed withdrawals.
 - Sign-up asks for name, email and password. The phone number moved to the profile and needs no country code.
 
+## Phase 14: Vercel
+- Netlify's free allowance ran out and paused the site, so hosting moved to Vercel with a new Neon database. The old database can only be read from inside Netlify, so its accounts did not move.
+
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The test notice cannot be turned off either.
 - **Currency:** US dollars, one currency, also set in `brand.ts`.

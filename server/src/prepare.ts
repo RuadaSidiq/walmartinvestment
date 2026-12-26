@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { migrate } from './migrate.ts';
 import { baseline } from './baseline.ts';
 import { one, pool } from './db.ts';
-if (!process.env.DATABASE_URL && !process.env.NETLIFY_DB_URL) throw new Error('No database: set DATABASE_URL or use Netlify Database');
+if (!process.env.DATABASE_URL && !process.env.NETLIFY_DB_URL) throw new Error('No database: set DATABASE_URL');
 await migrate(); await baseline();
 if (!await one(pool, 'SELECT 1 FROM admin_users LIMIT 1')) {
   // Output stays hidden, because build logs may be public.

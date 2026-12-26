@@ -7,3 +7,4 @@ dist/
 backups/
 e2e/shots/
 .netlify
+.vercel

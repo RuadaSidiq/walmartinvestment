@@ -1,21 +1,26 @@
 # Deployment preparation
 
-The chosen address is `bbwallet.site`: a parked domain with no website or mail. It is hosted free on Netlify with Netlify Database (PostgreSQL). A VPS setup is kept below as an alternative.
+The live address is `bbwallet.site`, hosted on Vercel (project `crestfield`) with a Neon PostgreSQL database, both on free plans. A VPS setup is kept below as an alternative.
 
-## Free hosting: Netlify
+## Hosting: Vercel
 
-`netlify.toml` holds the settings. Netlify's CDN serves the pages and `netlify/server/index.ts` runs the backend on Netlify Server. The `@netlify/database` package makes Netlify create the database. Each production build updates it, and the first one adds the sample data.
+`npm run build:vercel` makes everything: `vercel/build.mjs` lays out the pages, one function (`vercel/server.ts`) and the routes, and `vercel/prepare.mjs` updates the database, in production builds only. The first build adds the sample data. To test the exact output on a computer: `VERCEL_ENV=preview npm run build:vercel`, then `E2E_SERVER=vercel/local.mjs npm run test:e2e` with `ENCRYPTION_KEY` and `WEBHOOK_SECRET` set.
 
-1. On Netlify, import this repository and choose the branch to publish.
-2. Add `APP_ORIGIN`, `ENCRYPTION_KEY`, `WEBHOOK_SECRET` and `SEED_ADMIN_PASSWORD`, and for email `RESEND_API_KEY` and `EMAIL_FROM`. Do not set `NODE_ENV`: the build needs the development packages, and the server sets it itself. To use another PostgreSQL database, set `DATABASE_URL`.
-3. Deploy, then sign in at `/admin`, change the password and turn on two-factor.
-4. Add `bbwallet.site` as the primary domain, set the DNS records Netlify shows, and make sure it is listed in `APP_ORIGIN`. Changing a variable needs a new deploy.
+1. Create a project and add a Neon database from Vercel's Storage tab, connected to **Production only**. It sets `DATABASE_URL`.
+2. Add `APP_ORIGIN`, `ENCRYPTION_KEY`, `WEBHOOK_SECRET`, `SEED_ADMIN_PASSWORD`, `CRON_SECRET`, `SUPPORT_EMAIL`, and for email `RESEND_API_KEY` and `EMAIL_FROM`, for Production only.
+3. Deploy, then add the domain and set the DNS records Vercel shows. Every address people use must be in `APP_ORIGIN`.
+
+Pushing to GitHub does not deploy yet: Vercel's GitHub connection has no access to this repository. Connect it under the project's Settings, Git, and set the production branch.
+
+How it differs from a normal server:
+
+- The function stops after each reply, so queued emails and phone notifications are sent straight after the reply that caused them. A failed one is tried again on a later visit. `/api/cron` runs once a day to work out returns.
+- Rate limits are counted inside each copy of the function, so they are looser when several run. Account lockouts after wrong passwords or PINs are in the database and always hold.
 
 Limits, checked December 2026:
 
-- Netlify's free plan has 300 credits a month. An hour of use costs about 13 (server 3, database 10) and each production deploy 15, plus a little for traffic. That is roughly 20 hours. When they run out, **every site in the same Netlify team** pauses until the next month. An outside database such as Neon's free plan avoids the database share.
-- The server sleeps after 5 idle minutes. The next visit takes a few seconds longer, and queued emails, settlements and returns wait until then.
-- Netlify Server is in early access until 7 January 2027.
+- Vercel's free Hobby plan is for **non-commercial, personal use**. Move to a paid plan before the business opens to customers.
+- Neon's free plan gives 1 GB and 100 compute hours a month, and sleeps when idle, so the first visit after a break is slower.
 
 ## Requirements
 
@@ -31,6 +36,7 @@ Limits, checked December 2026:
 | `APP_ORIGIN` | Exact public address, for example `https://app.example.com`. Several can be listed with commas; the first is used in emails and for passkeys. Sign-ins from any other address are refused |
 | `ENCRYPTION_KEY`, `WEBHOOK_SECRET` | `openssl rand -hex 32` each. Keep them outside the repository |
 | `SEED_ADMIN_PASSWORD` | A strong password, needed only while seeding |
+| `CRON_SECRET` | Vercel only: a random value Vercel sends with the daily job |
 | `TRUST_PROXY` | Number of reverse proxies in front, usually `1`. Rate limits and audit IPs are wrong without it |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Optional, for real email. Use a sending-only key and an address on a domain verified in Resend |
 
