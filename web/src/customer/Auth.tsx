@@ -28,7 +28,7 @@ export function Auth({ done, start }: { done: () => Promise<void>; start: Mode }
     <section className="auth-form"><div><h1>{T[0]}</h1>
       {mode === 'reset' && <Notice>{cfg.emailLive ? 'If that email has an account, we have sent it a code. Check spam if it does not arrive.' : 'If that email has an account, a code was created. Email is not set up yet, so ask our team for the code.'}</Notice>}
       {a.error?.code === 'staff_login' ? <Notice tone="warn" action={<a className="btn small primary" href="/admin">Go to admin</a>}>{a.error.message}</Notice> : <ErrorNote e={a.error} />}
-      {mode === 'login' && a.error?.code === 'bad_login' && <p className="auth-help">No account yet? <Link className="link" to="/register">Create one</Link></p>}
+      {mode === 'login' && a.error?.code === 'bad_login' && <Notice action={<Link className="btn small primary" to="/register">Create account</Link>}>We moved to a new system on December 26, 2026. If you joined before then, create your account again with the same email.</Notice>}
       <Form onSubmit={submit}>
         {mode === 'register' && <Field label="Full name" error={fe.fullName}><input autoComplete="name" {...bind('fullName')} /></Field>}
         {mode !== 'totp' && mode !== 'reset' && <Field label="Email address" error={fe.email}><input type="email" autoComplete="email" {...bind('email')} /></Field>}

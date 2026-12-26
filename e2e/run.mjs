@@ -48,7 +48,7 @@ try {
     await me.screenshot({ path: 'e2e/shots/finish.png', fullPage: true }); await btn(me, 'Finish profile').click(); await me.getByRole('heading', { name: 'Send money' }).waitFor(); await me.getByText('Your account is waiting for approval').waitFor(); await me.goto(base); await me.locator('.money-now').waitFor(); assert.equal(await me.getByText(/approv/i).count(), 0, 'approval is not mentioned before a transaction'); await me.goto(base + '/profile');
   });
   await step('an administrator on the customer page is shown the way', async () => {
-    const x = await app(phone); await x.goto(base + '/login'); await x.getByLabel('Email').fill('auditor@crestfield.example'); await x.getByLabel('Password', { exact: true }).fill('wrong-pass-1'); await btn(x, 'Sign in').click(); await x.getByRole('link', { name: 'Create one' }).waitFor();
+    const x = await app(phone); await x.goto(base + '/login'); await x.getByLabel('Email').fill('auditor@crestfield.example'); await x.getByLabel('Password', { exact: true }).fill('wrong-pass-1'); await btn(x, 'Sign in').click(); await x.getByText('We moved to a new system').waitFor(); await x.screenshot({ path: 'e2e/shots/moved.png' }); await x.getByRole('link', { name: 'Create account' }).waitFor();
     await x.getByLabel('Password', { exact: true }).fill(adminPw); await btn(x, 'Sign in').click(); await x.getByRole('link', { name: 'Go to admin' }).click(); await x.getByLabel('Work email').waitFor(); await x.context().close();
   });
   await step('forgotten administrator password: the way there and back', async () => {
