@@ -18,7 +18,7 @@ import { buildSchedule } from './calc.ts';
 import { ledgerHealth, REPORTS, runReport } from './reports.ts';
 import { cell, reportPdf, statementPdf } from './pdf.ts';
 import { phoneKey } from './phone.ts';
-import { ASKED, requireDemo, SWITCHES } from './access.ts';
+import { ASKED, asks, requireDemo, SWITCHES } from './access.ts';
 
 export const adminRoutes = Router();
 const r = adminRoutes;
@@ -205,12 +205,6 @@ r.patch('/customers/:id', can('customers.manage'), async (req, res) => {
   });
   res.json({ ok: true });
 });
-r.post('/customers/:id/message', can('customers.manage'), async (req, res) => {
-  const id = uuid(req.params.id), d = parse(z.object({ title: text(3, 80, 'Title'), message: text(5, 1000, 'Message') }), req.body);
-  if (!await one(pool, 'SELECT 1 FROM users WHERE id=$1', [id])) throw missing('Customer not found.');
-  await tx(async c => { await notify(c, id, 'admin_message', d); await audit(c, actor(req), 'customer.messaged', ['customer', id], { title: d.title }); });
-  res.status(201).json({ ok: true });
-});
 r.post('/customers/:id/notes', can('customers.manage'), async (req, res) => {
   const id = uuid(req.params.id), d = parse(z.object({ body: text(2, 1000, 'Note') }), req.body);
   if (!await one(pool, 'SELECT 1 FROM users WHERE id=$1', [id])) throw missing('Customer not found.');
@@ -225,8 +219,28 @@ r.get('/customers/:id/files/:file', can('customers.sensitive'), async (req, res)
 /** Everyone who signed up and cannot transact yet, whether or not they have filled in their profile. */
 r.get('/kyc', can('kyc.review'), async (req, res) => {
   const s = String(req.query.status || 'waiting'), w = new Where().add('p.kyc_status = ANY(?)', s === 'waiting' ? ['pending', 'none'] : [s]); w.add('NOT u.is_demo AND u.status=?', 'active');
-  res.json(await page(req, `u.id, u.email, u.phone, u.created_at, p.first_name, p.last_name, p.photo, p.kyc_status, p.date_of_birth, p.address, p.city, p.country, (SELECT k.ssn_last4 IS NOT NULL OR EXISTS (SELECT 1 FROM identity_files f WHERE f.kyc_id=k.id) FROM kyc_records k WHERE k.user_id=u.id ORDER BY k.created_at DESC LIMIT 1) has_id`, 'users u JOIN customer_profiles p ON p.user_id=u.id', w, `(p.kyc_status='pending') DESC, u.created_at DESC`));
+  const list = await page(req, `u.id, u.email, u.phone, u.created_at, u.email_verified_at IS NOT NULL email_ok, p.first_name, p.last_name, p.photo, p.kyc_status, p.date_of_birth, p.address, p.city, p.country, (SELECT k.ssn_last4 IS NOT NULL OR EXISTS (SELECT 1 FROM identity_files f WHERE f.kyc_id=k.id) FROM kyc_records k WHERE k.user_id=u.id ORDER BY k.created_at DESC LIMIT 1) has_id,
+    k.ssn_last4 IS NOT NULL has_ssn, k.reason last_reason, k.status last_status, EXISTS (SELECT 1 FROM identity_files f WHERE f.kyc_id=k.id) has_photo,
+    (SELECT json_build_object('id',o.user_id,'name',o.first_name||' '||o.last_name) FROM customer_profiles o WHERE o.user_id<>u.id AND o.date_of_birth=p.date_of_birth AND (lower(o.first_name||' '||o.last_name)=lower(p.first_name||' '||p.last_name) OR EXISTS (SELECT 1 FROM kyc_records x WHERE x.user_id=o.user_id AND x.ssn_last4=k.ssn_last4)) LIMIT 1) twin,
+    (SELECT count(*)::int FROM fraud_flags g WHERE g.user_id=u.id AND g.status='open') flags,
+    (SELECT l.details FROM audit_logs l WHERE l.actor_id=u.id AND l.action='payment.stopped' AND l.created_at>now()-interval '7 days' AND l.details->>'code' NOT IN ('profile_incomplete','awaiting_approval') ORDER BY l.id DESC LIMIT 1) stopped`,
+    'users u JOIN customer_profiles p ON p.user_id=u.id LEFT JOIN LATERAL (SELECT * FROM kyc_records r WHERE r.user_id=u.id ORDER BY r.created_at DESC LIMIT 1) k ON true', w, `(p.kyc_status='pending') DESC, u.created_at DESC`), ask = await asks();
+  res.json({ ...list, rows: list.rows.map(({ has_ssn, has_photo, email_ok, last_reason, last_status, twin, flags, stopped, ...p }) => ({ ...p, twin, checks: p.kyc_status === 'approved' ? [] : toCheck({ ...p, has_ssn, has_photo, email_ok, last_reason, last_status, twin, flags, stopped }, ask) })) });
 });
+/** What staff should look at before approving someone. `ask` is what to tell the customer, for things only they can fix. */
+function toCheck(p: any, on: Awaited<ReturnType<typeof asks>>): { text: string; ask?: string }[] {
+  const lacks = [on.phone && !p.phone && 'phone number', on.address && !p.address && 'address', on.dateOfBirth && !p.date_of_birth && 'date of birth', on.ssn && !p.has_ssn && 'Social Security number', on.idDocument && !p.has_photo && 'photo of their ID'].filter(Boolean) as string[];
+  const and = (a: string[]) => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
+  return [
+    p.kyc_status === 'none' && { text: 'Has not finished their profile', ...(lacks.length ? {} : { ask: 'Open Finish profile and send it to us.' }) },
+    lacks.length > 0 && { text: 'Missing: ' + and(lacks), ask: `Add your ${and(lacks).replace('their ID', 'your ID')}.` },
+    !p.email_ok && { text: 'Email address not confirmed', ask: 'Confirm your email address in your profile.' },
+    p.twin && { text: `May already have an account: ${p.twin.name}` },
+    p.flags > 0 && { text: `${p.flags} open fraud ${p.flags === 1 ? 'flag' : 'flags'}` },
+    p.last_status === 'rejected' && p.last_reason && { text: 'Declined before: ' + p.last_reason, ...(p.kyc_status === 'rejected' ? { ask: p.last_reason } : {}) },
+    p.stopped && { text: `${p.stopped.doing === 'profile' ? 'Could not send their profile' : 'A payment was refused'}: ${p.stopped.message}` },
+  ].filter(x => !!x) as { text: string; ask?: string }[];
+}
 r.post('/kyc/:id/decide', can('kyc.review'), async (req, res) => {
   const d = parse(z.object({ approve: z.boolean(), reason: z.string().trim().max(300).default('') }), req.body), id = uuid(req.params.id);
   if (!d.approve && d.reason.length < 5) throw bad('Give the customer a reason.');
@@ -604,6 +618,37 @@ r.post('/access/code', can('customers.manage'), async (req, res) => {
 r.get('/support', can('support.answer'), async (req, res) => {
   const w = new Where().add('s.status=?', req.query.status === 'done' ? 'done' : 'open');
   res.json(await page(req, 's.*, u.email, u.phone, p.first_name, p.last_name, p.photo, a.name handler', 'support_messages s JOIN users u ON u.id=s.user_id JOIN customer_profiles p ON p.user_id=u.id LEFT JOIN admin_users a ON a.id=s.handled_by', w, 's.created_at DESC'));
+});
+// ── Pop-up messages to customers ──
+const OPENS = ['/send', '/add', '/withdraw', '/invest', '/finish-profile', '/profile#limits', '/support'] as const;
+const everybody = `u.status='active' AND NOT u.is_demo`;
+/** One person also gets an email. Everybody gets the pop-up and phone notification only, so a free email allowance is not used up at once. */
+r.post('/messages', can('support.answer', 'customers.manage'), async (req, res) => {
+  const d = parse(z.object({ to: z.union([z.literal('all'), z.string().uuid('Choose a customer')]), title: text(3, 80, 'Title'), message: text(3, 1000, 'Message'), link: z.enum(OPENS).nullable().default(null) }), req.body);
+  if (d.to === 'all' && !req.perms!.has('settings.manage')) throw denied('Your role can write to one person at a time.');
+  const key = sha256(req.admin.id + idemKey(req));
+  const people = await tx(async c => {
+    await lock(c, 'message', key);
+    const done = await one(c, `SELECT details->>'people' n FROM audit_logs WHERE action='message.sent' AND details->>'key'=$1`, [key]); if (done) return Number(done.n);
+    let n = 1, name = 'Everybody';
+    if (d.to === 'all') n = (await c.query(`INSERT INTO notifications(user_id,kind,title,body,link,meta,push_pending) SELECT u.id,'admin_message',$1,$2,$3,'{}', EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id=u.id) FROM users u WHERE ${everybody}`, [d.title, d.message, d.link])).rowCount ?? 0;
+    else {
+      const p = await one(c, `SELECT first_name||' '||last_name name FROM customer_profiles WHERE user_id=$1`, [d.to]); if (!p) throw missing('Customer not found.');
+      name = p.name; await notify(c, d.to, 'admin_message', { title: d.title, message: d.message }, d.link ?? undefined);
+    }
+    await audit(c, actor(req), 'message.sent', d.to === 'all' ? undefined : ['customer', d.to], { key, to: name, customerId: d.to === 'all' ? null : d.to, people: n, title: d.title, message: d.message });
+    return n;
+  });
+  res.status(201).json({ people });
+});
+/** Who was stopped from paying lately and why, and what was already sent. */
+r.get('/messages', can('support.answer', 'customers.manage'), async (_req, res) => {
+  const [stuck, sent, all] = await Promise.all([
+    many(pool, `SELECT l.id, l.created_at, l.details, l.actor_id user_id, p.first_name, p.last_name, p.photo, EXISTS (SELECT 1 FROM audit_logs m WHERE m.action='message.sent' AND m.details->>'customerId'=l.actor_id::text AND m.id>l.id) helped
+      FROM (SELECT DISTINCT ON (actor_id) * FROM audit_logs WHERE action='payment.stopped' AND created_at>now()-interval '7 days' ORDER BY actor_id, id DESC) l JOIN customer_profiles p ON p.user_id=l.actor_id ORDER BY l.id DESC LIMIT 30`),
+    many(pool, `SELECT l.id, l.created_at, l.details, a.name who FROM audit_logs l JOIN admin_users a ON a.id=l.actor_id WHERE l.action='message.sent' ORDER BY l.id DESC LIMIT 20`),
+    one(pool, `SELECT count(*)::int n FROM users u WHERE ${everybody}`)]);
+  res.json({ stuck, sent, everybody: all.n });
 });
 /** An answer reaches the customer in the app and by email. Without one, the message is only marked as done. */
 r.post('/support/:id/answer', can('support.answer'), async (req, res) => {

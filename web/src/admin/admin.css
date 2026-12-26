@@ -40,3 +40,7 @@ input:not([type=checkbox]):not([type=file]):not(.big input),select{min-height:42
 
 .a-shell>aside nav a:has(.count){display:flex;justify-content:space-between;align-items:center}.count{background:var(--accent);color:var(--on-accent);border-radius:99px;min-width:22px;padding:0 7px;text-align:center;font-size:12.5px;line-height:22px;font-weight:750}.a-main>.notice{margin-top:26px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.compose{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:32px;align-items:start}.phone{border:9px solid #202b25;border-radius:42px;background:#5d6b63;min-height:500px;padding:18px 14px;display:grid;align-items:center}.phone .pop-card{padding:24px 16px 16px;border-radius:22px}.phone .pop-card h2{font-size:19px}.phone .pop-card p{font-size:14.500px;max-height:230px;overflow:hidden}@media(max-width:800px){.compose{grid-template-columns:minmax(0,1fr)}.phone{min-height:0;max-width:300px;width:100%;justify-self:center}}
+.checks{list-style:none;margin:0;padding:0;display:grid;gap:5px;min-width:210px}.checks li{display:flex;gap:7px;align-items:flex-start;line-height:1.4}.checks svg{flex:none;margin-top:3px;color:#9a5b00}.checks-box{background:#fdf5e6;border-radius:14px;padding:14px 16px;display:grid;gap:8px}.all-good{display:inline-flex;gap:7px;align-items:center;color:var(--primary);font-weight:600}
+ul.checks>li{padding:0;border:0}

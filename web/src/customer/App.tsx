@@ -9,21 +9,22 @@ import { Home } from './Home.tsx';
 import { Activity, ActivityDetail } from './Activity.tsx';
 import { AddMoney, Receive, Withdraw } from './Money.tsx';
 import { Send } from './Send.tsx';
-import { pushOff, pushResume } from './pwa.ts';
+import { isInstalled, pushOff, pushResume } from './pwa.ts';
+import { installDue, InstallPopup } from './Install.tsx';
 import { InvestList, Product } from './Invest.tsx';
 import { Portfolio, PortfolioDetail } from './Portfolio.tsx';
 import { Finish } from './Finish.tsx';
 import { Profile } from './Profile.tsx';
 import { Welcome } from './Welcome.tsx';
 import { Support } from './Support.tsx';
-import { Banner, Notifications } from './Notices.tsx';
-export type Me = { ask: { phone: boolean; address: boolean; dateOfBirth: boolean; ssn: boolean; idDocument: boolean }; user: any; unread: number; kyc: any; levels: any[]; limits: { perTx: number; daily: number; sendsPerDay: number; withdrawTx: number; withdrawDaily: number; maxBalance: number } };
+import { Banner, Notifications, Popup } from './Notices.tsx';
+export type Me = { ask: { phone: boolean; address: boolean; dateOfBirth: boolean; ssn: boolean; idDocument: boolean }; popup?: { id: string; title: string; body: string; link: string | null } | null; user: any; unread: number; kyc: any; levels: any[]; limits: { perTx: number; daily: number; sendsPerDay: number; withdrawTx: number; withdrawDaily: number; maxBalance: number } };
 const MeCtx = createContext<{ me: Me; refresh: () => Promise<void>; signOut: () => void; news: number }>(null!); export const useMe = () => useContext(MeCtx);
 /** Reloads a screen when something new happened to the account. */
 export function useNews(reload: () => void) { const { news } = useMe(), first = useRef(news); useEffect(() => { if (news !== first.current) reload(); }, [news]); }
 const NAV = [['/', 'Home', HomeIcon], ['/invest', 'Invest', Compass], ['/send', 'Send', ArrowUpRight], ['/portfolio', 'Portfolio', PieChart], ['/activity', 'Activity', ReceiptText]] as const;
 export function App() {
-  const cfg = useConfig(), q = useApi<Me>('/me'), [out, setOut] = useState(false), loc = useLocation(), nav = useNavigate(), [news, setNews] = useState(0), [pop, setPop] = useState<any>(null), seen = useRef<number | null>(null), me = out ? null : q.data?.user.id, unread = q.data?.unread;
+  const cfg = useConfig(), q = useApi<Me>('/me'), [out, setOut] = useState(false), loc = useLocation(), nav = useNavigate(), [news, setNews] = useState(0), [pop, setPop] = useState<any>(null), [fresh, setFresh] = useState(false), seen = useRef<number | null>(null), me = out ? null : q.data?.user.id, unread = q.data?.unread;
   useEffect(() => setSignedOut(() => setOut(true)), []);
   useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
   // Checks for news when the app comes back into view, when the phone gets a push, and every 20 seconds while someone is using it.
@@ -39,9 +40,9 @@ export function App() {
   useEffect(() => { seen.current = null; }, [me]);
   useEffect(() => {
     if (unread === undefined) return; const was = seen.current; seen.current = unread; if (was === null || unread <= was) return;
-    setNews(n => n + 1); api('/notifications').then(d => { const n = d.rows[0]; if (n && !n.read_at && /^(transfer_received|transfer_failed|deposit_failed|funds_|payout|admin_message|support_reply|account_changed|kyc_|investment_rejected)/.test(n.kind)) setPop(n); }).catch(() => {});
+    setNews(n => n + 1); api('/notifications').then(d => { const n = d.rows[0]; if (n && !n.read_at && /^(transfer_received|transfer_failed|deposit_failed|funds_|payout|support_reply|account_changed|kyc_|investment_rejected)/.test(n.kind)) setPop(n); }).catch(() => {});
   }, [unread, me]);
-  const signedIn = async () => { await q.reload(); setOut(false); };
+  const signedIn = async () => { await q.reload(); setOut(false); setFresh(true); };
   if (cfg.maintenance) return <main className="center-page"><Empty title="We will be back soon">{cfg.maintenance}</Empty></main>;
   if (out || q.error?.status === 401) return loc.pathname === '/' ? <Landing /> : <Auth key={loc.pathname === '/register' ? 'r' : 'l'} start={loc.pathname === '/register' ? 'register' : 'login'} done={signedIn} />;
   if (!q.data) return <main className="center-page">{q.error ? <Failed error={q.error.message} retry={q.reload} /> : <Spinner />}</main>;
@@ -51,6 +52,7 @@ export function App() {
       <nav aria-label="Main">{NAV.map(([to, l, I]) => <NavLink key={to} to={to} end={to === '/'} className={to === '/send' ? 'mid' : ''}><i><I size={21} /></i>{l}</NavLink>)}</nav>
       <div className="row tight"><Link className="icon-btn" to="/support" aria-label="Support"><Headset size={21} /></Link><Link className="icon-btn" to="/notifications" aria-label={`Notifications, ${q.data.unread} unread`}><Bell size={21} />{q.data.unread > 0 && <i className="badge">{q.data.unread > 9 ? '9+' : q.data.unread}</i>}</Link><Link className="icon-btn" to="/profile" aria-label="Profile"><Avatar name={`${q.data.user.firstName} ${q.data.user.lastName}`} photo={q.data.user.photo} size={30} /></Link></div></div></header>
     {pop && <Banner key={pop.id} n={pop} close={() => setPop(null)} />}
+    {q.data.popup ? <Popup key={q.data.popup.id} n={q.data.popup} /> : fresh && !['/welcome', '/register'].includes(loc.pathname) && !isInstalled() && installDue() && <InstallPopup close={() => setFresh(false)} />}
     <main className="page"><Routes>
       <Route path="/" element={<Home />} /><Route path="/activity" element={<Activity />} /><Route path="/activity/:id" element={<ActivityDetail />} />
       <Route path="/send" element={<Send />} /><Route path="/add" element={<AddMoney />} /><Route path="/withdraw" element={<Withdraw />} /><Route path="/receive" element={<Receive />} />

@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
-import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, X, XCircle, CircleSlash } from 'lucide-react';
+import { MessageCircle, AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, X, XCircle, CircleSlash } from 'lucide-react';
 import type { ApiError, Load } from './api.ts';
 import { api } from './api.ts';
 import { cents, nice, setSymbol } from './format.ts';
@@ -63,13 +63,18 @@ export function Loaded<T>({ q, children }: { q: Load<T>; children: (d: T) => Rea
   if (q.data !== undefined) return <>{q.error && <ErrorNote e={q.error} />}{children(q.data)}</>;
   return q.error ? <Failed error={q.error.message} retry={q.reload} /> : <div className="skeletons" aria-busy="true" aria-label="Loading"><i /><i /><i /></div>;
 }
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide, pop }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; pop?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
   // Placed on the page itself, so a dark panel around the button cannot recolour it.
-  return createPortal(<dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose(); }} onMouseDown={e => e.target === ref.current && onClose()}>
-    <div className="modal"><header><h2 id={id}>{title}</h2><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={20} /></button></header>{children}</div></dialog>, document.body);
+  return createPortal(<dialog ref={ref} className={pop ? 'pop' : wide ? 'wide' : ''} aria-labelledby={pop ? undefined : id} aria-label={pop ? title : undefined} onCancel={e => { e.preventDefault(); onClose(); }} onMouseDown={e => e.target === ref.current && onClose()}>
+    {pop ? children : <div className="modal"><header><h2 id={id}>{title}</h2><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={20} /></button></header>{children}</div>}</dialog>, document.body);
 }
+/** Where a pop-up's button can take the customer. */
+export const POP_LINKS: Record<string, string> = { '/send': 'Send money', '/add': 'Add money', '/withdraw': 'Withdraw', '/invest': 'See investments', '/finish-profile': 'Finish profile', '/profile#limits': 'See my limits', '/support': 'Contact support' };
+/** The pop-up a customer sees, and the preview staff see while they write it. */
+export const PopCard = ({ title, body, link, busy, go, ok, children }: { title: string; body: string; link?: string | null; busy?: boolean; go?: () => void; ok?: () => void; children?: ReactNode }) => <div className="pop-card"><i className="pop-mark"><MessageCircle size={30} /></i><h2>{title}</h2><p>{body}</p>{children}
+  <div className="pop-acts">{link && POP_LINKS[link] && <Button className="full" busy={busy} onClick={go}>{POP_LINKS[link]}</Button>}<Button className="full" kind={link ? 'ghost' : 'primary'} disabled={busy} onClick={ok}>OK</Button></div></div>;
 export const Form = ({ onSubmit, children, className = '' }: { onSubmit: () => void; children: ReactNode; className?: string }) => <form noValidate className={'form ' + className} onSubmit={(e: FormEvent) => { e.preventDefault(); onSubmit(); }}>{children}</form>;
 export const Pager = ({ page, pages, go }: { page: number; pages: number; go: (p: number) => void }) => pages > 1 ? <nav className="pager" aria-label="Pages"><Button kind="ghost" small disabled={page <= 1} onClick={() => go(page - 1)}><ChevronLeft size={16} />Previous</Button><span>Page {page} of {pages}</span><Button kind="ghost" small disabled={page >= pages} onClick={() => go(page + 1)}>Next<ChevronRight size={16} /></Button></nav> : null;
 export const Rows = ({ items }: { items: [string, ReactNode][] }) => <dl className="rows">{items.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;

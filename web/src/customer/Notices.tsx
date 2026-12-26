@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDownLeft, ArrowUpRight, Bell, Check, Headset, ShieldCheck, TrendingUp, TriangleAlert, X } from 'lucide-react';
-import { api, useApi } from '../shared/api.ts';
-import { Avatar, Button, Empty, Loaded } from '../shared/ui.tsx';
+import { api, useAction, useApi } from '../shared/api.ts';
+import { Avatar, Button, Empty, ErrorNote, Loaded, Modal, PopCard } from '../shared/ui.tsx';
 import { time } from '../shared/format.ts';
 import { useMe, useNews } from './App.tsx';
 /** The face of whoever is on the other side, or a sign for what happened. */
@@ -16,6 +16,12 @@ const Amount = ({ m }: { m: any }) => m.amount ? <b className={'num n-amt ' + m.
 export function Banner({ n, close }: { n: any; close: () => void }) {
   useEffect(() => { const t = setTimeout(close, 7000); return () => clearTimeout(t); }, []);
   return <div className="banner" role="status"><Link to={n.link ?? '/notifications'} onClick={close}><Face n={n} /><span><b>{n.title}</b><small>{n.meta.note ? `“${n.meta.note}”` : n.body}</small></span></Link><button type="button" className="icon-btn" aria-label="Dismiss" onClick={close}><X size={18} /></button></div>;
+}
+/** A message from our team. It stays until it is closed, and shows the next time the app opens if they were away. */
+export function Popup({ n }: { n: { id: string; title: string; body: string; link: string | null } }) {
+  const { refresh } = useMe(), a = useAction(), nav = useNavigate();
+  const close = (to?: string) => a.run(async () => { await api(`/notifications/${n.id}/read`, { body: {} }); if (to) nav(to); await refresh(); });
+  return <Modal pop title={n.title} onClose={() => close()}><PopCard title={n.title} body={n.body} link={n.link} busy={a.busy} go={() => close(n.link!)} ok={() => close()}><ErrorNote e={a.error} /></PopCard></Modal>;
 }
 export function Notifications() {
   const q = useApi('/notifications'), { refresh, me } = useMe(); useNews(q.reload);

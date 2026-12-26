@@ -179,7 +179,9 @@ p.get('/me', async (req, res) => {
   const prof = await one(pool, 'SELECT date_of_birth, address, city, country FROM customer_profiles WHERE user_id=$1', [req.user.id]);
   const unread = (await one(pool, 'SELECT count(*) n FROM notifications WHERE user_id=$1 AND read_at IS NULL', [req.user.id])).n;
   const kyc = await one(pool, 'SELECT status, reason, document_type, created_at FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [req.user.id]);
-  res.json({ user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, ask: await asks(), levels: s,
+  // The oldest unread message from staff, shown as a pop-up until it is closed.
+  const popup = await one(pool, `SELECT id, title, body, link FROM notifications WHERE user_id=$1 AND kind='admin_message' AND read_at IS NULL AND created_at>now()-interval '14 days' ORDER BY id LIMIT 1`, [req.user.id]);
+  res.json({ popup: popup ?? null, user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, ask: await asks(), levels: s,
     limits: await limitsFor(req.user) });
 });
 const allLevels = () => getSetting('levels');
@@ -268,6 +270,7 @@ p.post('/kyc', async (req, res) => {
   res.status(201).json({ ok: true });
 });
 p.get('/notifications', async (req, res) => res.json({ rows: await many(pool, `SELECT n.*, p.photo FROM notifications n LEFT JOIN customer_profiles p ON p.user_id=(n.meta->>'personId')::uuid WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 100`, [req.user.id]) }));
+p.post('/notifications/:id/read', async (req, res) => { const id = String(req.params.id); if (/^\d{1,15}$/.test(id)) await pool.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND id=$2 AND read_at IS NULL', [req.user.id, id]); res.json({ ok: true }); });
 p.post('/notifications/read', async (req, res) => { await pool.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL', [req.user.id]); res.json({ ok: true }); });
 /** Kept for staff in the admin, and mailed to the support address so someone can answer from their inbox. */
 p.post('/support', async (req, res) => {

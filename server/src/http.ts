@@ -4,7 +4,7 @@ import { many, one, pool, type Db } from './db.ts';
 import { AppError, bad, denied } from './errors.ts';
 import { sha256, token, verifySecret } from './crypto.ts';
 import { isProd, config } from './config.ts';
-import type { Actor } from './audit.ts';
+import { audit, type Actor } from './audit.ts';
 export type Session = { token_hash: string; user_id?: string; admin_id?: string; mfa_pending: boolean };
 declare global { namespace Express { interface Request { session?: Session; user?: any; admin?: any; perms?: Set<string>; rawBody?: string } } }
 
@@ -125,7 +125,15 @@ export function dateRange(req: Request, w: Where, col: string) {
   if (isDate(req.query.from)) w.add(`${col} >= ?::date`, req.query.from);
   if (isDate(req.query.to)) w.add(`${col} < ?::date + 1`, req.query.to);
 }
-export function onError(e: any, req: Request, res: Response, _next: NextFunction) {
+const PAYING: Record<string, string> = { transfers: 'send', withdrawals: 'withdraw', deposits: 'add', investments: 'invest', kyc: 'profile' };
+/** Notes a payment or profile that was refused, so staff can see who needs help. Never the PIN or who it was for. */
+async function noteStopped(e: AppError, req: Request) {
+  const doing = req.method === 'POST' && req.user && PAYING[/^\/api\/(\w+)$/.exec(req.originalUrl.split('?')[0]!)?.[1] ?? ''];
+  if (!doing || ['possible_duplicate', 'idempotency_mismatch', 'idempotency_key', 'unauthenticated'].includes(e.code)) return;
+  await audit(pool, actor(req), 'payment.stopped', undefined, { doing, code: e.code, message: e.message, ...(Number.isSafeInteger(req.body?.amount) ? { amount: req.body.amount } : {}) }).catch(x => console.error('note', x));
+}
+export async function onError(e: any, req: Request, res: Response, _next: NextFunction) {
+  if (e instanceof AppError) await noteStopped(e, req);
   if (e instanceof AppError) return void res.status(e.status).json({ error: { code: e.code, message: e.message, ...(e.extra as object) } });
   if (e.type === 'entity.too.large') return void res.status(413).json({ error: { code: 'too_large', message: 'That upload is too large.' } });
   if (e.type === 'entity.parse.failed') return void res.status(400).json({ error: { code: 'invalid', message: 'Invalid request.' } });

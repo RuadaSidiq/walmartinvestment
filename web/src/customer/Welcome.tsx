@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, MailCheck, MoreVertical, Share, SquarePlus } from 'lucide-react';
+import { Bell, MailCheck } from 'lucide-react';
 import { api, useAction } from '../shared/api.ts';
 import { Button, ErrorNote, Field, Form, Notice, useConfig, useToast } from '../shared/ui.tsx';
 import { useMe } from './App.tsx';
+import { howToInstall, installAnswered, InstallSteps } from './Install.tsx';
 import { isInstalled, pushOn, pushState, useInstall } from './pwa.ts';
 /** Sends a code as soon as it opens. Used right after sign-up and from the profile. */
 export function ConfirmContact({ what, done }: { what: 'email' | 'phone'; done: () => void }) {
@@ -19,14 +20,9 @@ function Step({ icon, title, children, skip, later }: { icon: ReactNode; title: 
   return <div className="hello"><div className="hello-top">{icon}<h1>{title}</h1></div>{children}<button type="button" className="link self-center" onClick={later}>{skip}</button></div>;
 }
 function GetApp({ next }: { next: () => void }) {
-  const cfg = useConfig(), { state, install } = useInstall(), android = /Android/.test(navigator.userAgent), here = location.host;
+  const cfg = useConfig(), { state } = useInstall(), end = (added: boolean) => { installAnswered(added); next(); };
   useEffect(() => { if (state === 'installed') next(); }, [state]);
-  return <Step icon={<img src="/icons/icon-192.png" alt="" width={84} height={84} />} title={`Get the ${cfg.brand} app`} skip="Continue without it" later={next}>
-    <p className="center">Open it from your Home Screen, and get told the moment money arrives.</p>
-    {state === 'ready' ? <Button className="full" onClick={async () => { await install(); next(); }}>Install the app</Button>
-      : state === 'apple' ? <><ol className="how"><li><i><Share size={20} /></i><span>Tap the <b>Share</b> button in your browser</span></li><li><i><SquarePlus size={20} /></i><span>Choose <b>Add to Home Screen</b></span></li><li><i><img src="/icons/icon-192.png" alt="" width={26} height={26} /></i><span>Open {cfg.brand} from your Home Screen and sign in</span></li></ol><Button className="full" onClick={next}>I have added it</Button></>
-      : android ? <><ol className="how"><li><i><MoreVertical size={20} /></i><span>Open your browser’s menu</span></li><li><i><SquarePlus size={20} /></i><span>Choose <b>Install app</b> or <b>Add to Home screen</b></span></li></ol><Button className="full" onClick={next}>I have added it</Button></>
-      : <p className="panel center">On your phone, open <b>{here}</b> and sign in. You will be able to install it there.</p>}</Step>;
+  return <Step icon={<img src="/icons/icon-192.png" alt="" width={84} height={84} />} title={`Get ${cfg.brand} on your ${howToInstall().device}`} skip="Continue without it" later={() => end(false)}><InstallSteps done={() => end(true)} /></Step>;
 }
 function Alerts({ next }: { next: () => void }) {
   const a = useAction(), [on, setOn] = useState(false);

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Share, SquarePlus, X } from 'lucide-react';
+import { Camera, X } from 'lucide-react';
 import { api, useAction } from '../shared/api.ts';
 import { Avatar, Button, Check2, ErrorNote, Field, Form, Modal, Notice, PinInput, useConfig, useToast, Password } from '../shared/ui.tsx';
 import { useMe } from './App.tsx';
+import { howToInstall, InstallPopup, InstallSteps } from './Install.tsx';
 import { isApple, isInstalled, pushOff, pushOn, pushState, useInstall } from './pwa.ts';
 /** An ID stays whole and readable, only smaller. */
 export async function shrinkPage(file: File) {
@@ -38,12 +39,11 @@ export function PushSetting() {
 export function NudgePush() { const [s, load] = usePush(), a = useAction(); return s === 'off' && Notification.permission === 'default' ? <Notice action={<Button small kind="ghost" busy={a.busy} onClick={() => a.run(async () => { await pushOn().catch(() => {}); await load(); })}>Turn on</Button>}>Want to know the moment money arrives?</Notice> : null; }
 const HIDE = 'crestfield-install-hidden';
 export function InstallCard({ always }: { always?: boolean }) {
-  const cfg = useConfig(), { state, install } = useInstall(), [hidden, setHidden] = useState(() => { try { return !always && !!localStorage.getItem(HIDE); } catch { return false; } });
+  const cfg = useConfig(), { state, install } = useInstall(), [open, setOpen] = useState(false), [hidden, setHidden] = useState(() => { try { return !always && !!localStorage.getItem(HIDE); } catch { return false; } });
   if (state === 'installed' || hidden || (state === 'manual' && !always)) return null;
-  const how = state === 'ready' ? <Button small onClick={install}>Install</Button> : null;
-  const text = state === 'apple' ? <span className="steps">Tap <Share size={16} aria-label="Share" /> in Safari, then <SquarePlus size={16} aria-hidden /> Add to Home Screen.</span> : state === 'ready' ? 'Opens full screen from your Home Screen, with no app store.' : 'Open this page in Chrome or Safari on your phone, then choose Add to Home Screen or Install app in the browser menu.';
-  if (always) return <section className="card" id="install"><h2>Install the app</h2><p>{text}</p>{how && <div>{how}</div>}</section>;
-  return <aside className="install"><img src="/icons/icon-192.png" alt="" width={44} height={44} /><div><b>Install {cfg.brand}</b><small>{text}</small></div>{how}<button type="button" className="icon-btn" aria-label="Hide" onClick={() => { try { localStorage.setItem(HIDE, '1'); } catch { /* private mode */ } setHidden(true); }}><X size={18} /></button></aside>;
+  const how = <Button small onClick={() => state === 'ready' ? install() : setOpen(true)}>{state === 'ready' ? 'Install' : 'How'}</Button>;
+  if (always) return <section className="card" id="install"><h2>Install on your {howToInstall().device}</h2><InstallSteps /></section>;
+  return <aside className="install"><img src="/icons/icon-192.png" alt="" width={44} height={44} /><div><b>Install {cfg.brand}</b><small>On your {howToInstall().device}</small></div>{how}<button type="button" className="icon-btn" aria-label="Hide" onClick={() => { try { localStorage.setItem(HIDE, '1'); } catch { /* private mode */ } setHidden(true); }}><X size={18} /></button>{open && <InstallPopup close={() => setOpen(false)} />}</aside>;
 }
 export function PinModal({ close }: { close: () => void }) {
   const { me: { user: u }, refresh } = useMe(), a = useAction(), toast = useToast(), [f, set] = useState({ pin: '', pin2: '', password: '' });

@@ -12,6 +12,7 @@ const { hashSecret, sign, totpAt, totpStep } = await import('../src/crypto.ts');
 const { report } = await import('../src/provider.ts');
 const { ledgerHealth } = await import('../src/reports.ts');
 const { resetLimits } = await import('../src/http.ts');
+const { look } = await import('../src/email.ts');
 const PW = 'correct-horse-9', PIN = '2580';
 let server: Server, url: string;
 class Client {
@@ -231,11 +232,32 @@ test('an administrator resets a forgotten password by email, and staff cannot re
   ok(await n.post('/password/reset', { email, code, password: 'another-pass-8' })); err(await x.get('/me'), 401); err(await n.post('/password/reset', { email, code, password: 'another-pass-9' }), 400, 'bad_code');
   err(await n.post('/login', { email, password: PW }), 401, 'bad_login'); ok(await n.post('/login', { email, password: 'another-pass-8' }));
 });
+test('pop-up messages: to one person, to everybody, and to someone whose payment was stopped', async () => {
+  const c = await customer(), other = await customer(), popup = async (x: any) => ok(await x.get('/me')).popup, h = { 'idempotency-key': crypto.randomUUID() }, one1 = { to: c.id, title: 'About your payment', message: 'Try a smaller amount.', link: '/send' };
+  assert.equal(await popup(c), null); err(await c.post('/transfers', { method: 'internal', account: other.acc, amount: 5_000, pin: PIN }), 422, 'insufficient_funds');
+  const stuck = async () => ok(await A.support.get('/messages')).stuck.find((r: any) => r.user_id === c.id); let s = await stuck(); assert.deepEqual([s.details.doing, s.details.code, s.details.amount, s.helped], ['send', 'insufficient_funds', 5_000, false]); assert.ok(!JSON.stringify(s.details).includes(PIN));
+  ok(await A.support.post('/messages', one1, h)); ok(await A.support.post('/messages', one1, h)); const p = await popup(c); assert.deepEqual([p.title, p.body, p.link], [one1.title, one1.message, '/send']); assert.equal(await popup(other), null); assert.equal((await stuck()).helped, true);
+  ok(await other.post(`/notifications/${p.id}/read`, {})); assert.equal((await popup(c)).id, p.id, 'nobody else can close it'); ok(await c.post(`/notifications/${p.id}/read`, {})); assert.equal(await popup(c), null, 'a repeated request sent it once');
+  const all = { to: 'all', title: 'Good news', message: 'We open at 8am.' }; for (const w of ['support', 'compliance']) err(await A[w].post('/messages', all), 403); for (const w of ['auditor', 'finance']) err(await A[w].post('/messages', one1), 403);
+  const mail = async () => (await one(pool, 'SELECT count(*)::int n FROM message_outbox')).n, n = await mail(); assert.ok(ok(await A.super_admin.post('/messages', all)).people >= 2); assert.equal(await mail(), n, 'everybody means no emails'); for (const x of [c, other]) assert.equal((await popup(x)).title, 'Good news');
+  err(await A.super_admin.post('/messages', { ...one1, link: 'https://evil.test' }), 400); assert.equal(ok(await A.super_admin.get('/messages')).sent[0].details.to, 'Everybody');
+});
+test('approving: what is missing or wrong with each person is listed first', async () => {
+  const c = await customer(false), row = async (id = c.id) => ok(await A.compliance.get('/kyc')).rows.find((r: any) => r.id === id), texts = async (id?: string) => (await row(id)).checks.map((x: any) => x.text);
+  let t = await texts(); assert.ok(t.includes('Has not finished their profile')); assert.ok(t.includes('Missing: phone number, address and date of birth'), t.join('|'));
+  err(await c.post('/kyc', { ...PROFILE, dateOfBirth: new Date().toISOString().slice(0, 10) }), 400); assert.ok((await texts()).includes('Could not send their profile: You must be 18 or older'));
+  ok(await c.post('/kyc', { ...PROFILE, phone: '(202) 555-0177', dateOfBirth: '1971-03-09' })); t = await texts(); assert.ok(!t.some((x: string) => /Missing|not finished/.test(x)), t.join('|'));
+  const twin = await customer(false), n = await one(pool, 'SELECT first_name, last_name FROM customer_profiles WHERE user_id=$1', [c.id]); await pool.query('UPDATE customer_profiles SET first_name=$2, last_name=$3 WHERE user_id=$1', [twin.id, n.first_name, n.last_name]);
+  assert.equal((await row()).twin, null); ok(await twin.post('/kyc', { ...PROFILE, phone: '(202) 555-0178', dateOfBirth: '1971-03-09' })); assert.equal((await row()).twin.id, twin.id); assert.ok((await texts()).includes(`May already have an account: ${n.first_name} ${n.last_name}`));
+  await pool.query('UPDATE users SET email_verified_at=NULL WHERE id=$1', [c.id]); assert.ok((await texts()).includes('Email address not confirmed'));
+  ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: false, reason: 'The address is not complete.' })); const no = ok(await A.compliance.get('/kyc?status=rejected')).rows.find((r: any) => r.id === c.id); assert.ok(no.checks.some((x: any) => x.text === 'Declined before: The address is not complete.' && x.ask));
+  ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); assert.deepEqual(ok(await A.compliance.get('/kyc?status=approved')).rows.find((r: any) => r.id === c.id).checks, []);
+});
 test('every admin list and report responds, in every format', async () => {
-  for (const p of ['/overview', '/customers?q=user', '/kyc', '/treasury', '/transactions?type=transfer&external=1', '/fraud', '/products', '/categories', '/investments?q=user', '/payouts?status=overdue', '/returns/summary', '/returns/calendar', '/settings', '/admins', '/audit?q=login', '/outbox', '/reports']) ok(await A.super_admin.get(p));
+  for (const p of ['/overview', '/customers?q=user', '/kyc', '/treasury', '/transactions?type=transfer&external=1', '/fraud', '/products', '/categories', '/investments?q=user', '/payouts?status=overdue', '/returns/summary', '/returns/calendar', '/settings', '/admins', '/messages', '/audit?q=login', '/outbox', '/reports']) ok(await A.super_admin.get(p));
   for (const { id } of ok(await A.super_admin.get('/reports')).rows) { ok(await A.auditor.get('/reports/' + id)); for (const f of ['csv', 'pdf']) { const r = await A.auditor.get(`/reports/${id}?format=${f}`); assert.equal(r.status, 200); } }
   err(await A.super_admin.get('/reports/constructor'), 404); err(await A.support.get('/reports'), 403);
-  const s = ok(await A.super_admin.get('/settings')).settings.support; ok(await A.super_admin.call('PUT', '/settings/support', { ...s, hours: 'Always' })); assert.equal(ok(await new Client().get('/config')).support.hours, 'Always');
+  const s = ok(await A.super_admin.get('/settings')).settings.support; ok(await A.super_admin.call('PUT', '/settings/support', { ...s, hours: 'Always', email: 'new@help.test' })); assert.equal(ok(await new Client().get('/config')).support.hours, 'Always'); assert.equal((await look()).support.email, 'new@help.test', 'emails use it too');
   err(await A.super_admin.call('PUT', '/settings/branding', { primary: 'red' }), 400);
   ok(await A.super_admin.call('PUT', '/settings/maintenance', { enabled: true, message: 'Back soon' })); err(await new Client().post('/login', {}), 503); ok(await A.super_admin.get('/overview')); ok(await A.super_admin.call('PUT', '/settings/maintenance', { enabled: false, message: '' }));
 });
@@ -287,9 +309,9 @@ test('staff can switch features off, secure an account and leave notes', async (
   ok(await c(a.id, [])); ok(await c(b.id, ['receive'])); err(await send(), 409, 'cannot_receive'); ok(await c(b.id, [])); ok(await send()); err(await c(b.id, []), 409);
   const act = (action: string) => A.compliance.post(`/customers/${a.id}/actions`, { action, reason: 'Testing actions' });
   ok(await act('reset_pin')); err(await send(), 409, 'pin_missing'); ok(await act('recheck_id')); err(await send(), 403, 'profile_incomplete'); ok(await act('sign_out')); err(await a.get('/me'), 401);
-  ok(await A.compliance.post(`/customers/${a.id}/notes`, { body: 'Called on Monday' })); ok(await A.compliance.post(`/customers/${a.id}/message`, { title: 'Hello there', message: 'Please check your profile.' }));
+  ok(await A.compliance.post(`/customers/${a.id}/notes`, { body: 'Called on Monday' })); ok(await A.compliance.post('/messages', { to: a.id, title: 'Hello there', message: 'Please check your profile.' }));
   const taken = (await one(pool, 'SELECT email FROM users WHERE id=$1', [b.id])).email, edit = (email: string) => A.compliance.call('PATCH', '/customers/' + a.id, { fullName: 'New Name', email, phone: null, reason: 'Asked by phone' }); err(await edit(taken), 409, 'exists'); ok(await edit('new-address@test.example'));
-  const d = ok(await A.compliance.get('/customers/' + a.id)); assert.equal(d.notes[0].body, 'Called on Monday'); assert.equal(d.customer.email_verified_at, null); assert.ok(['customer.reset_pin', 'customer.details_changed', 'customer.messaged'].every(x => d.activity.some((l: any) => l.action === x)));
+  const d = ok(await A.compliance.get('/customers/' + a.id)); assert.equal(d.notes[0].body, 'Called on Monday'); assert.equal(d.customer.email_verified_at, null); assert.ok(['customer.reset_pin', 'customer.details_changed', 'message.sent'].every(x => d.activity.some((l: any) => l.action === x)));
   for (const r of ['support', 'auditor']) err(await A[r].post(`/customers/${a.id}/actions`, { action: 'sign_out', reason: 'Not allowed' }), 403);
 });
 test('a sub super administrator runs the platform but cannot touch the top roles', async () => {

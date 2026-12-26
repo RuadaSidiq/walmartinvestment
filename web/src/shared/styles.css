@@ -43,3 +43,8 @@ details summary{cursor:pointer;font-size:13px;font-weight:650;color:var(--mute);
 
 .panel{background:var(--card);border-radius:16px;padding:6px 18px}p.panel{padding:22px 18px}
 .secret-in{position:relative}.secret-in input{padding-right:54px!important}.secret-in .icon-btn{position:absolute;right:3px;top:50%;translate:0 -50%;color:var(--mute)}
+
+/* Messages from our team: a card in the middle of the screen, the same one staff preview while writing. */
+dialog.pop{width:min(360px,calc(100vw - 40px));margin:auto;border-radius:26px;overflow:auto;box-shadow:0 24px 70px rgba(13,33,24,.35)}dialog.pop[open]{animation:pop-in .32s cubic-bezier(.2,1.3,.4,1)}dialog.pop[open]::backdrop{animation:pop-fade .2s ease-out}
+.pop-card{background:#fff;border-radius:26px;padding:28px 22px 20px;display:grid;justify-items:center;text-align:center;gap:10px;color:var(--ink,#202b25)}.pop-card h2{font-size:22px;line-height:1.25;overflow-wrap:anywhere;max-width:100%}.pop-card p{font-size:16px;line-height:1.5;color:#46534b;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}.pop-mark{width:64px;height:64px;border-radius:21px;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);margin-bottom:6px}.pop-acts{width:100%;display:grid;gap:8px;margin-top:12px}
+@keyframes pop-in{from{opacity:0;transform:translateY(18px) scale(.92)}}@keyframes pop-fade{from{opacity:0}}@media(prefers-reduced-motion:reduce){dialog.pop[open],dialog.pop[open]::backdrop{animation:none}}

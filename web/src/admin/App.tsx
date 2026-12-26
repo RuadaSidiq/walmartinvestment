@@ -12,13 +12,14 @@ import { Investment, Investments } from './Investments.tsx';
 import { Returns } from './Returns.tsx';
 import { Reports } from './Reports.tsx';
 import { Messages } from './Messages.tsx';
+import { ComposePage } from './Compose.tsx';
 import { Account, Admins, Audit, LimitsPage, Outbox, Settings } from './System.tsx';
 export type Admin = { id: string; name: string; email: string; role: string; roleId: string; totpEnabled: boolean; permissions: string[]; today: string; approvals: { on: boolean; treasuryThreshold: number; payoutThreshold: number }; waiting: { approvals: number; kyc: number; support: number } };
 const COUNT: Record<string, keyof Admin['waiting']> = { '/kyc': 'kyc', '/support': 'support', '/treasury': 'approvals' };
 const Ctx = createContext<{ me: Admin; can: (p: string) => boolean; refresh: () => Promise<void> }>(null!); export const useAdmin = () => useContext(Ctx);
 const NAV: [string, [string, string, string][]][] = [
   ['', [['/', 'Overview', 'overview.view']]],
-  ['Customers', [['/kyc', 'Approve people', 'kyc.review'], ['/customers', 'All customers', 'customers.view'], ['/support', 'Support messages', 'support.answer'], ['/fraud', 'Fraud flags', 'transactions.view']]],
+  ['Customers', [['/kyc', 'Approve people', 'kyc.review'], ['/customers', 'All customers', 'customers.view'], ['/messages', 'Send a message', 'support.answer'], ['/support', 'Support messages', 'support.answer'], ['/fraud', 'Fraud flags', 'transactions.view']]],
   ['Money', [['/treasury', 'Send funds', 'treasury.view'], ['/transactions', 'Transactions', 'transactions.view'], ['/limits', 'Limits', 'settings.view']]],
   ['Investments', [['/products', 'Products', 'products.view'], ['/categories', 'Categories', 'products.view'], ['/investments', 'All investments', 'investments.view'], ['/returns', 'Returns and payouts', 'returns.view']]],
   ['Control', [['/reports', 'Reports', 'reports.view'], ['/audit', 'Audit log', 'audit.view'], ['/settings', 'Settings', 'settings.view'], ['/admins', 'Administrators', 'admins.manage'], ['/outbox', 'Message outbox', 'outbox.view']]],
@@ -56,6 +57,6 @@ export function App() {
       <Route path="/" element={G('overview.view', <Overview />)} /><Route path="/customers" element={G('customers.view', <Customers />)} /><Route path="/customers/:id" element={G('customers.view', <Customer />)} /><Route path="/kyc" element={G('kyc.review', <Kyc />)} /><Route path="/fraud" element={G('transactions.view', <Fraud />)} />
       <Route path="/treasury" element={G('treasury.view', <Treasury />)} /><Route path="/limits" element={G('settings.view', <LimitsPage />)} /><Route path="/transactions" element={G('transactions.view', <Transactions />)} /><Route path="/transactions/:id" element={G('transactions.view', <Transaction />)} />
       <Route path="/products" element={G('products.view', <Products />)} /><Route path="/products/:id" element={G('products.view', <ProductEdit key={loc.pathname} />)} /><Route path="/categories" element={G('products.view', <Categories />)} /><Route path="/investments" element={G('investments.view', <Investments />)} /><Route path="/investments/:id" element={G('investments.view', <Investment />)} /><Route path="/returns" element={G('returns.view', <Returns />)} />
-      <Route path="/support" element={G('support.answer', <Messages />)} /><Route path="/reports" element={G('reports.view', <Reports />)} /><Route path="/audit" element={G('audit.view', <Audit />)} /><Route path="/settings" element={G('settings.view', <Settings />)} /><Route path="/admins" element={G('admins.manage', <Admins />)} /><Route path="/outbox" element={G('outbox.view', <Outbox />)} /><Route path="/account" element={<Account />} />
+      <Route path="/messages" element={G('support.answer', <ComposePage />)} /><Route path="/support" element={G('support.answer', <Messages />)} /><Route path="/reports" element={G('reports.view', <Reports />)} /><Route path="/audit" element={G('audit.view', <Audit />)} /><Route path="/settings" element={G('settings.view', <Settings />)} /><Route path="/admins" element={G('admins.manage', <Admins />)} /><Route path="/outbox" element={G('outbox.view', <Outbox />)} /><Route path="/account" element={<Account />} />
       <Route path="*" element={<Empty title="Page not found" />} /></Routes></main></div></Ctx.Provider>;
 }
