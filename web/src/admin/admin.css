@@ -37,3 +37,6 @@ input:not([type=checkbox]):not([type=file]):not(.big input),select{min-height:42
 .invite{background:var(--tint);border-radius:10px;padding:12px 14px;overflow-wrap:anywhere;font-weight:650}.mode .panel{display:grid;gap:12px}blockquote{margin:0;padding:12px 16px;background:var(--tint);border-radius:12px}
 .mode .panel>.between{flex-wrap:nowrap;gap:20px}.mode .switch{flex:none}
 .sw{list-style:none;margin:0;padding:0}.sw li{padding:14px 0;border-top:1px solid var(--line);display:grid;gap:12px}.sw li:last-child{padding-bottom:0}.sw .between{flex-wrap:nowrap;gap:20px}.sw small{display:block}.id-files{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:10px}
+
+.a-shell>aside nav a:has(.count){display:flex;justify-content:space-between;align-items:center}.count{background:var(--accent);color:var(--on-accent);border-radius:99px;min-width:22px;padding:0 7px;text-align:center;font-size:12.5px;line-height:22px;font-weight:750}.a-main>.notice{margin-top:26px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

@@ -64,6 +64,7 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - Netlify's free allowance ran out and paused the site, so hosting moved to Vercel with a new Neon database. The old database can only be read from inside Netlify, so its accounts did not move.
 - Administrators can reset a forgotten password with an emailed code. The code never shows in the message outbox, and two-factor stays on.
 - Super and Sub Super Administrators add funds with just an amount. Each one is still a balanced ledger entry, recorded with their name.
+- One Limits page: for everybody, for one account, and second approval for administrators. Second approval is off by default and never applies to Super Administrators. When on, approvers get an email, a count in the menu and a notice on every page.
 
 ## Decisions
 - **Name:** Crestfield, with no reference to any other company. It is set in `server/src/brand.ts`, not in admin settings, so receipts and exports cannot be relabelled. The test notice cannot be turned off either.

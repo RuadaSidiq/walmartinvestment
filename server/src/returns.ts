@@ -2,7 +2,7 @@ import { lock, many, one, pool, tx, type Tx } from './db.ts';
 import { AppError, conflict, denied, missing } from './errors.ts';
 import { ACC, insertTx, newRef, poolCode, post, walletCode } from './ledger.ts';
 import { accruedTo, addDays } from './calc.ts';
-import { businessDate, getSetting } from './settings.ts';
+import { businessDate, getSetting, needsSecond } from './settings.ts';
 import { audit, SYSTEM, type Actor } from './audit.ts';
 import { notify } from './notify.ts';
 import { fmt } from './money.ts';
@@ -64,13 +64,12 @@ export async function approvePayout(id: string, by: Actor) {
   });
 }
 export async function releasePayout(id: string, by: Actor): Promise<{ status: string; reason?: string }> {
-  const threshold = (await getSetting('approvals')).payoutThreshold;
   try {
     return await tx(async c => {
       const p = await get(c, id), total = p.return_amount + p.principal_amount;
       if (p.status === 'paid') return { status: 'already_paid' };
       if (!['approved', 'failed'].includes(p.status)) throw conflict('Approve this payout before releasing it.');
-      if (by.type === 'admin' && total >= threshold && p.approved_by === by.id) throw denied(`Payouts of ${fmt(threshold)} or more must be released by someone other than the approver.`);
+      if (by.type === 'admin' && p.approved_by === by.id && await needsSecond(c, by.id!, total, 'payoutThreshold')) throw denied(`Payouts of ${fmt((await getSetting('approvals', c)).payoutThreshold)} or more must be released by someone other than the approver.`);
       const t = await insertTx(c, { type: 'payout', kind: 'RET', status: 'completed', userId: p.user_id, amount: total, admin: by.type === 'admin' ? by.id : null,
         description: p.principal_amount ? 'Maturity payout' : 'Return payout', metadata: { product: p.product, investmentId: p.investment_id, payout: p.reference, returnAmount: p.return_amount, principalAmount: p.principal_amount } });
       // Returns are only paid out of money that was funded for this product.

@@ -11,7 +11,7 @@ import { setPhoto } from './people.ts';
 import { audit } from './audit.ts';
 import { notify, outbox, templateDefaults, templates } from './notify.ts';
 import { fmt } from './money.ts';
-import { allSettings, businessDate, getSetting, putSetting, settingsSchema, type Key } from './settings.ts';
+import { allSettings, businessDate, getSetting, needsSecond, putSetting, settingsSchema, type Key } from './settings.ts';
 import { activate, investmentDetail, INVESTMENT, INVESTMENT_FROM, PRODUCT, TAKEN } from './invest.ts';
 import { approvePayout, releasePayout, runReturns } from './returns.ts';
 import { buildSchedule } from './calc.ts';
@@ -62,7 +62,17 @@ r.post('/login/totp', limit('atotp', 20, 900), async (req, res) => {
 });
 r.post('/logout', async (req, res) => { const s = await loadSession(req, 'a'); if (s) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [s.token_hash]); clearSession(res, 'a'); res.json({ ok: true }); });
 r.use(adminAuth);
-r.get('/me', async (req, res) => res.json({ id: req.admin.id, roleId: req.admin.role_id, name: req.admin.name, email: req.admin.email, role: (await one(pool, 'SELECT name FROM roles WHERE id=$1', [req.admin.role_id])).name, totpEnabled: req.admin.totp_enabled, permissions: [...req.perms!], today: await businessDate(), approvals: await getSetting('approvals') }));
+r.get('/me', async (req, res) => res.json({ id: req.admin.id, roleId: req.admin.role_id, name: req.admin.name, email: req.admin.email, role: (await one(pool, 'SELECT name FROM roles WHERE id=$1', [req.admin.role_id])).name, totpEnabled: req.admin.totp_enabled, permissions: [...req.perms!], today: await businessDate(),
+  approvals: await myApprovals(req), waiting: await waiting(req) }));
+/** For a Super Administrator, or with the setting off, nothing waits. */
+const myApprovals = async (req: Request) => { const a = await getSetting('approvals'); return { ...a, on: a.on && req.admin.role_id !== 'super_admin' }; };
+/** What this person can deal with now, for the counts in the menu. */
+async function waiting(req: Request) {
+  const own = (await myApprovals(req)).on, may = (p: string) => req.perms!.has(p);
+  return one(pool, `SELECT CASE WHEN $1 THEN (SELECT count(*) FROM approval_requests WHERE status='pending' AND NOT ($2 AND requested_by=$3)) ELSE 0 END approvals,
+    CASE WHEN $4 THEN (SELECT count(*) FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE p.kyc_status IN ('none','pending') AND NOT u.is_demo AND u.status='active') ELSE 0 END kyc,
+    CASE WHEN $5 THEN (SELECT count(*) FROM support_messages WHERE status='open') ELSE 0 END support`, [may('treasury.approve'), own, req.admin.id, may('kyc.review'), may('support.answer')]);
+}
 totpRoutes(r, 'admin_users', req => req.admin);
 r.post('/security/password', async (req, res) => {
   const d = parse(z.object({ current: z.string().max(128), password: passwordRule }), req.body);
@@ -277,10 +287,14 @@ r.post('/treasury/move', can('treasury.send'), async (req, res) => {
     await lock(c, 'adj', reference);
     const done = await one(c, `SELECT 'completed' status, amount, user_id FROM transactions WHERE reference=$1 UNION ALL SELECT 'pending', (payload->>'amount')::bigint, (payload->>'userId')::uuid FROM approval_requests WHERE reference=$1 LIMIT 1`, [reference]);
     if (done) { if (done.amount !== d.amount || done.user_id !== d.userId) throw conflict('That request key was already used.', 'idempotency_mismatch'); return { status: done.status, reference }; }
-    if (d.amount >= (await getSetting('approvals', c)).treasuryThreshold) {
-      if (!await one(c, 'SELECT 1 FROM users WHERE id=$1', [d.userId])) throw missing('Customer not found.');
+    if (await needsSecond(c, req.admin.id, d.amount, 'treasuryThreshold')) {
+      const to = await one(c, `SELECT first_name||' '||last_name name FROM customer_profiles WHERE user_id=$1`, [d.userId]);
+      if (!to) throw missing('Customer not found.');
       const q = await one(c, 'INSERT INTO approval_requests(kind,payload,reason,reference,requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', ['treasury_' + d.direction, JSON.stringify(d), d.reason, reference, req.admin.id]);
       await audit(c, actor(req), 'treasury.requested', ['approval', q.id], { ...d, reference });
+      const ask = `${req.admin.name} wants to ${d.direction === 'credit' ? `send ${fmt(d.amount)} to` : `take back ${fmt(d.amount)} from`} ${to.name}. Reason: ${d.reason}. Open Send funds to approve or reject it.`;
+      for (const a of await many(c, `SELECT a.email FROM admin_users a JOIN role_permissions rp ON rp.role_id=a.role_id AND rp.permission_id='treasury.approve' WHERE a.status='active' AND a.id<>$1`, [req.admin.id]))
+        await outbox(c, 'email', a.email, `Approval needed: ${fmt(d.amount)}`, ask, { live: true, meta: { link: '/admin/treasury' } });
       return { status: 'pending', reference };
     }
     await moveTreasury(c, req, d, reference, req.admin.id);
@@ -293,7 +307,7 @@ r.post('/treasury/approvals/:id', can('treasury.approve'), async (req, res) => {
   await tx(async c => {
     const q = await one(c, `SELECT * FROM approval_requests WHERE id=$1 AND status='pending' FOR UPDATE`, [uuid(req.params.id)]);
     if (!q) throw conflict('This request was already decided.');
-    if (q.requested_by === req.admin.id) throw denied('Someone other than the person who prepared this must decide it.');
+    if (d.approve && q.requested_by === req.admin.id && await needsSecond(c, req.admin.id, q.payload.amount, 'treasuryThreshold')) throw denied('Someone other than the person who prepared this must decide it.');
     await c.query('UPDATE approval_requests SET status=$2, decided_by=$3, decided_at=now() WHERE id=$1', [q.id, d.approve ? 'approved' : 'rejected', req.admin.id]);
     await audit(c, actor(req), 'treasury.' + (d.approve ? 'approved' : 'rejected'), ['approval', q.id], { reference: q.reference });
     if (d.approve) await moveTreasury(c, req, q.payload, q.reference, q.requested_by);

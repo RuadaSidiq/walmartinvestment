@@ -85,13 +85,22 @@ test('sign-up checks, and the profile is required before a first transaction', a
   const k = await one(pool, 'SELECT * FROM kyc_records WHERE user_id=$1', [c.id]); assert.equal(k.document_number_enc, null); assert.equal(k.test_ssn_last4, null);
   ok(await A.compliance.post(`/customers/${c.id}/actions`, { action: 'recheck_id', reason: 'Test rejection' })); err(await send(), 403, 'profile_incomplete');
 });
-test('large treasury sends need a second person', async () => {
-  const c = await customer(false), body = { userId: c.id, direction: 'credit', amount: 100_000_000, reason: 'Large demo send' };
-  assert.equal(ok(await A.super_admin.post('/treasury/move', body)).status, 'pending'); assert.equal(await wallet(c), 0);
-  const q = ok(await A.finance.get('/treasury')).approvals[0];
-  err(await A.super_admin.post('/treasury/approvals/' + q.id, { approve: true }), 403);
-  ok(await A.finance.post('/treasury/approvals/' + q.id, { approve: true })); assert.equal(await wallet(c), 100_000_000);
-  err(await A.finance.post('/treasury/approvals/' + q.id, { approve: true }), 409);
+const second = async (on: boolean) => ok(await A.super_admin.call('PUT', '/settings/approvals', { on, treasuryThreshold: 100_000_000, payoutThreshold: 5_000_000 }));
+test('large sends go straight through, unless a second person is switched on', async () => {
+  const c = await customer(false), big = (amount = 100_000_000) => ({ userId: c.id, direction: 'credit', amount, reason: 'Large send' });
+  assert.equal(ok(await A.finance.post('/treasury/move', big())).status, 'completed'); await second(true);
+  const mail = async () => (await one(pool, `SELECT count(*)::int n FROM message_outbox WHERE subject LIKE 'Approval needed%'`)).n, n = await mail();
+  try {
+    assert.equal(ok(await A.super_admin.post('/treasury/move', big())).status, 'completed', 'a super administrator never waits'); assert.equal(await mail(), n);
+    assert.equal(ok(await A.super_admin.get('/me')).approvals.on, false); assert.equal(ok(await A.finance.get('/me')).approvals.on, true);
+    assert.equal(ok(await A.finance.post('/treasury/move', big())).status, 'pending'); assert.equal(await wallet(c), 200_000_000); assert.ok(await mail() > n);
+    assert.equal(ok(await A.super_admin.get('/me')).waiting.approvals, 1); assert.equal(ok(await A.finance.get('/me')).waiting.approvals, 0); assert.equal(ok(await A.auditor.get('/me')).waiting.approvals, 0);
+    const q = ok(await A.super_admin.get('/treasury')).approvals[0]; err(await A.finance.post('/treasury/approvals/' + q.id, { approve: true }), 403);
+    ok(await A.super_admin.post('/treasury/approvals/' + q.id, { approve: true })); assert.equal(await wallet(c), 300_000_000); err(await A.super_admin.post('/treasury/approvals/' + q.id, { approve: true }), 409);
+    ok(await A.finance.post('/treasury/move', big())); const mine = ok(await A.finance.get('/treasury')).approvals[0]; ok(await A.finance.post('/treasury/approvals/' + mine.id, { approve: false })); // taking back your own request is fine
+    ok(await A.finance.post('/treasury/move', big()));
+  } finally { await second(false); }
+  const left = ok(await A.finance.get('/treasury')).approvals[0]; ok(await A.finance.post('/treasury/approvals/' + left.id, { approve: true })); assert.equal(await wallet(c), 400_000_000);
 });
 test('admin send is idempotent and debits cannot overdraw', async () => {
   const c = await customer(false), b = { userId: c.id, direction: 'credit', amount: 5000, reason: 'Retry test' }, h = { 'idempotency-key': 'same-key-123' };
@@ -182,7 +191,7 @@ test('investment lifecycle: terms preserved, accrual, maturity, funding gate, se
   ok(await A.finance.post('/returns/run')); assert.equal(ok(await c.get('/investments/' + inv.id)).accrued_return, mid.accrued_return, 'rerun adds nothing');
   ok(await A.super_admin.post('/business-date', { days: 300 }));
   const pay = ok(await A.finance.get('/payouts?status=awaiting_approval')).rows.find((p: any) => p.investment_id === inv.id); assert.equal(pay.return_amount + pay.principal_amount, 5_600_000);
-  err(await A.finance.post(`/payouts/${pay.id}/release`), 409); ok(await A.finance.post(`/payouts/${pay.id}/approve`)); err(await A.finance.post(`/payouts/${pay.id}/release`), 403);
+  err(await A.finance.post(`/payouts/${pay.id}/release`), 409); ok(await A.finance.post(`/payouts/${pay.id}/approve`)); await second(true); err(await A.finance.post(`/payouts/${pay.id}/release`), 403); await second(false);
   assert.equal(ok(await A.super_admin.post(`/payouts/${pay.id}/release`)).status, 'failed', 'no funded returns yet'); assert.equal(await wallet(c), 45_000_000);
   ok(await A.finance.post('/returns/fund', { productId: id, amount: 600_000, evidence: 'Verified test performance' }));
   const rel = await Promise.all([1, 2].map(() => A.super_admin.post(`/payouts/${pay.id}/release`))); assert.deepEqual(rel.map(r => ok(r).status).sort(), ['already_paid', 'paid']);

@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { api, setSignedOut, useAction, useApi } from '../shared/api.ts';
 import { Button, Empty, ErrorNote, Failed, Field, Form, Logo, Notice, Spinner, Password } from '../shared/ui.tsx';
@@ -12,13 +12,14 @@ import { Investment, Investments } from './Investments.tsx';
 import { Returns } from './Returns.tsx';
 import { Reports } from './Reports.tsx';
 import { Messages } from './Messages.tsx';
-import { Account, Admins, Audit, Outbox, Settings } from './System.tsx';
-export type Admin = { id: string; name: string; email: string; role: string; roleId: string; totpEnabled: boolean; permissions: string[]; today: string; approvals: { treasuryThreshold: number; payoutThreshold: number } };
+import { Account, Admins, Audit, LimitsPage, Outbox, Settings } from './System.tsx';
+export type Admin = { id: string; name: string; email: string; role: string; roleId: string; totpEnabled: boolean; permissions: string[]; today: string; approvals: { on: boolean; treasuryThreshold: number; payoutThreshold: number }; waiting: { approvals: number; kyc: number; support: number } };
+const COUNT: Record<string, keyof Admin['waiting']> = { '/kyc': 'kyc', '/support': 'support', '/treasury': 'approvals' };
 const Ctx = createContext<{ me: Admin; can: (p: string) => boolean; refresh: () => Promise<void> }>(null!); export const useAdmin = () => useContext(Ctx);
 const NAV: [string, [string, string, string][]][] = [
   ['', [['/', 'Overview', 'overview.view']]],
   ['Customers', [['/kyc', 'Approve people', 'kyc.review'], ['/customers', 'All customers', 'customers.view'], ['/support', 'Support messages', 'support.answer'], ['/fraud', 'Fraud flags', 'transactions.view']]],
-  ['Money', [['/treasury', 'Send funds', 'treasury.view'], ['/transactions', 'Transactions', 'transactions.view']]],
+  ['Money', [['/treasury', 'Send funds', 'treasury.view'], ['/transactions', 'Transactions', 'transactions.view'], ['/limits', 'Limits', 'settings.view']]],
   ['Investments', [['/products', 'Products', 'products.view'], ['/categories', 'Categories', 'products.view'], ['/investments', 'All investments', 'investments.view'], ['/returns', 'Returns and payouts', 'returns.view']]],
   ['Control', [['/reports', 'Reports', 'reports.view'], ['/audit', 'Audit log', 'audit.view'], ['/settings', 'Settings', 'settings.view'], ['/admins', 'Administrators', 'admins.manage'], ['/outbox', 'Message outbox', 'outbox.view']]],
 ];
@@ -39,17 +40,21 @@ export function App() {
   const q = useApi<Admin>('/admin/me'), [out, setOut] = useState(false), [menu, setMenu] = useState(false), loc = useLocation();
   useEffect(() => setSignedOut(() => setOut(true)), []);
   useEffect(() => { setMenu(false); window.scrollTo(0, 0); }, [loc.pathname]);
+  // Keeps the counts current when moving around or coming back to the tab, without asking all the time.
+  const was = useRef(loc.pathname);
+  useEffect(() => { if (was.current !== loc.pathname) { was.current = loc.pathname; if (q.data && !out) q.reload(); } }, [loc.pathname]);
+  useEffect(() => { const f = () => { if (document.visibilityState === 'visible' && q.data && !out) q.reload(); }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [!q.data, out]);
   if (out || q.error?.status === 401) return <Login done={async () => { await q.reload(); setOut(false); }} />;
   if (!q.data) return <main className="center-page">{q.error ? <Failed error={q.error.message} retry={q.reload} /> : <Spinner />}</main>;
   const me = q.data, can = (p: string) => me.permissions.includes(p);
   const G = (p: string, el: React.ReactNode) => can(p) ? el : <Empty title="No access">Your role does not include this page.</Empty>;
   return <Ctx.Provider value={{ me, can, refresh: q.reload }}><div className="a-shell">
     <aside className={menu ? 'open' : ''}><div className="a-brand"><Logo light tag="Admin" /><button className="icon-btn" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} onClick={() => setMenu(!menu)}>{menu ? <X /> : <Menu />}</button></div>
-      <nav aria-label="Admin">{NAV.map(([g, items]) => { const v = items.filter(i => can(i[2])); return v.length > 0 && <div key={g}>{g && <h2>{g}</h2>}{v.map(([to, l]) => <NavLink key={to} to={to} end={to === '/'}>{l}</NavLink>)}</div>; })}</nav>
+      <nav aria-label="Admin">{NAV.map(([g, items]) => { const v = items.filter(i => can(i[2])); return v.length > 0 && <div key={g}>{g && <h2>{g}</h2>}{v.map(([to, l]) => <NavLink key={to} to={to} end={to === '/'}>{l}{COUNT[to] && me.waiting[COUNT[to]] > 0 && <span className="count"><span className="sr">, </span>{me.waiting[COUNT[to]]}<span className="sr"> waiting</span></span>}</NavLink>)}</div>; })}</nav>
       <div className="a-who"><NavLink to="/account"><b>{me.name}</b><small>{me.role}</small></NavLink><button className="link" onClick={async () => { await api('/admin/logout', { body: {} }).catch(() => {}); setOut(true); }}>Sign out</button></div></aside>
-    <main className="a-main"><p className="a-date">Business date {day(me.today)}</p><Routes>
+    <main className="a-main"><p className="a-date">Business date {day(me.today)}</p>{me.waiting.approvals > 0 && loc.pathname !== '/treasury' && <Notice tone="warn" action={<Link className="btn small primary" to="/treasury">Review</Link>}>{me.waiting.approvals === 1 ? 'A payment is waiting for your approval.' : `${me.waiting.approvals} payments are waiting for your approval.`}</Notice>}<Routes>
       <Route path="/" element={G('overview.view', <Overview />)} /><Route path="/customers" element={G('customers.view', <Customers />)} /><Route path="/customers/:id" element={G('customers.view', <Customer />)} /><Route path="/kyc" element={G('kyc.review', <Kyc />)} /><Route path="/fraud" element={G('transactions.view', <Fraud />)} />
-      <Route path="/treasury" element={G('treasury.view', <Treasury />)} /><Route path="/transactions" element={G('transactions.view', <Transactions />)} /><Route path="/transactions/:id" element={G('transactions.view', <Transaction />)} />
+      <Route path="/treasury" element={G('treasury.view', <Treasury />)} /><Route path="/limits" element={G('settings.view', <LimitsPage />)} /><Route path="/transactions" element={G('transactions.view', <Transactions />)} /><Route path="/transactions/:id" element={G('transactions.view', <Transaction />)} />
       <Route path="/products" element={G('products.view', <Products />)} /><Route path="/products/:id" element={G('products.view', <ProductEdit key={loc.pathname} />)} /><Route path="/categories" element={G('products.view', <Categories />)} /><Route path="/investments" element={G('investments.view', <Investments />)} /><Route path="/investments/:id" element={G('investments.view', <Investment />)} /><Route path="/returns" element={G('returns.view', <Returns />)} />
       <Route path="/support" element={G('support.answer', <Messages />)} /><Route path="/reports" element={G('reports.view', <Reports />)} /><Route path="/audit" element={G('audit.view', <Audit />)} /><Route path="/settings" element={G('settings.view', <Settings />)} /><Route path="/admins" element={G('admins.manage', <Admins />)} /><Route path="/outbox" element={G('outbox.view', <Outbox />)} /><Route path="/account" element={<Account />} />
       <Route path="*" element={<Empty title="Page not found" />} /></Routes></main></div></Ctx.Provider>;

@@ -17,7 +17,8 @@ export const settingsSchema = {
   levels: z.array(level).length(3),
   kyc: z.object({ requiredForInvesting: z.boolean(), requiredForWithdrawal: z.boolean(), documentTypes: z.array(z.string().min(2).max(60)).min(1).max(10) }),
   methods: z.object({ transfer_internal: z.boolean(), transfer_momo: z.boolean(), transfer_bank: z.boolean(), withdrawal: z.boolean(), deposit: z.boolean() }),
-  approvals: z.object({ treasuryThreshold: cents, payoutThreshold: cents }),
+  /** on: large amounts wait for a second person. Super Administrators never wait. */
+  approvals: z.object({ on: z.boolean(), treasuryThreshold: cents, payoutThreshold: cents }),
   productDefaults: z.object({ minAmount: cents, maxAmount: cents, capacity: cents, rateBps: z.number().int().min(0).max(100000), durationMonths: z.number().int().min(1).max(600), terms: z.string().max(5000) }),
   maintenance: z.object({ enabled: z.boolean(), message: z.string().max(300) }),
   clock: z.object({ offsetDays: z.number().int().min(0).max(36500) }),
@@ -40,14 +41,14 @@ export const defaults: SettingsMap = {
   ],
   kyc: { requiredForInvesting: true, requiredForWithdrawal: true, documentTypes: ['National ID', 'Passport', 'Driver licence'] },
   methods: { transfer_internal: true, transfer_momo: true, transfer_bank: true, withdrawal: true, deposit: true },
-  approvals: { treasuryThreshold: 100_000_000, payoutThreshold: 5_000_000 },
+  approvals: { on: false, treasuryThreshold: 100_000_000, payoutThreshold: 5_000_000 },
   productDefaults: { minAmount: 10_000, maxAmount: 10_000_000, capacity: 500_000_000, rateBps: 1000, durationMonths: 12, terms: 'Projected returns are illustrations and are not guaranteed. You could receive less than projected.' },
   maintenance: { enabled: false, message: 'We are doing some maintenance. Please check back shortly.' },
   clock: { offsetDays: 0 },
   access: { demo: true, invite: false, bank: false, momo: false, phone: true, address: true, dateOfBirth: true, ssn: false, idDocument: false, code: '' }, // the code is made in baseline.ts
 };
 /** Levels saved before a limit existed take its default. */
-const whole = (key: string, v: any) => key === 'levels' ? v.map((l: any, i: number) => ({ ...defaults.levels[i], ...l })) : key === 'support' || key === 'access' ? { ...defaults[key], ...v } : v;
+const whole = (key: string, v: any) => key === 'levels' ? v.map((l: any, i: number) => ({ ...defaults.levels[i], ...l })) : key === 'support' || key === 'access' || key === 'approvals' ? { ...defaults[key], ...v } : v;
 export async function getSetting<K extends Key>(key: K, c: Db = pool): Promise<SettingsMap[K]> {
   const r = await one(c, 'SELECT value FROM settings WHERE key=$1', [key]);
   return (r ? whole(key, r.value) : defaults[key]) as SettingsMap[K];
@@ -63,4 +64,9 @@ export const putSetting = (c: Db, key: Key, value: unknown, by: string | null) =
 /** Business date used by schedules and accruals. An administrator can only move it forward. */
 export async function businessDate(c: Db = pool) {
   return addDays(isoDay(Date.now()), (await getSetting('clock', c)).offsetDays);
+}
+/** Whether this administrator needs a second one for the amount. */
+export async function needsSecond(c: Db, adminId: string, amount: number, kind: 'treasuryThreshold' | 'payoutThreshold') {
+  const a = await getSetting('approvals', c);
+  return a.on && amount >= a[kind] && (await one(c, 'SELECT role_id FROM admin_users WHERE id=$1', [adminId])).role_id !== 'super_admin';
 }
