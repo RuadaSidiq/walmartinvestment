@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ChevronLeft, ChevronRight, Clock, Inbox, Loader2, X, XCircle, CircleSlash } from 'lucide-react';
 import type { ApiError, Load } from './api.ts';
@@ -65,8 +66,9 @@ export function Loaded<T>({ q, children }: { q: Load<T>; children: (d: T) => Rea
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
-  return <dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose(); }} onMouseDown={e => e.target === ref.current && onClose()}>
-    <div className="modal"><header><h2 id={id}>{title}</h2><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={20} /></button></header>{children}</div></dialog>;
+  // Placed on the page itself, so a dark panel around the button cannot recolour it.
+  return createPortal(<dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose(); }} onMouseDown={e => e.target === ref.current && onClose()}>
+    <div className="modal"><header><h2 id={id}>{title}</h2><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={20} /></button></header>{children}</div></dialog>, document.body);
 }
 export const Form = ({ onSubmit, children, className = '' }: { onSubmit: () => void; children: ReactNode; className?: string }) => <form noValidate className={'form ' + className} onSubmit={(e: FormEvent) => { e.preventDefault(); onSubmit(); }}>{children}</form>;
 export const Pager = ({ page, pages, go }: { page: number; pages: number; go: (p: number) => void }) => pages > 1 ? <nav className="pager" aria-label="Pages"><Button kind="ghost" small disabled={page <= 1} onClick={() => go(page - 1)}><ChevronLeft size={16} />Previous</Button><span>Page {page} of {pages}</span><Button kind="ghost" small disabled={page >= pages} onClick={() => go(page + 1)}>Next<ChevronRight size={16} /></Button></nav> : null;

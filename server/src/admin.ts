@@ -255,16 +255,16 @@ r.get('/treasury', can('treasury.view'), async (_req, res) => res.json({
 }));
 r.post('/treasury/topup', can('treasury.topup'), async (req, res) => {
   await requireDemo(); // after that, money can only come from a payment provider
-  const d = parse(z.object({ amount, reason }), req.body), reference = 'CF-TOP-' + sha256(req.admin.id + idemKey(req)).slice(0, 12).toUpperCase();
+  const d = parse(z.object({ amount }), req.body), reference = 'CF-TOP-' + sha256(req.admin.id + idemKey(req)).slice(0, 12).toUpperCase();
   const balance = await tx(async c => {
     await lock(c, 'adj', reference);
     const done = await one(c, 'SELECT amount FROM transactions WHERE reference=$1', [reference]);
     if (done && done.amount !== d.amount) throw conflict('That request key was already used.', 'idempotency_mismatch');
     if (!done) {
-      const t = await insertTx(c, { type: 'treasury_topup', kind: 'TOP', reference, status: 'completed', amount: d.amount, admin: req.admin.id, description: 'Treasury top-up', metadata: { note: d.reason } });
-      await post(c, t.id, 'Treasury top-up: ' + d.reason, [[ACC.cash, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
+      const t = await insertTx(c, { type: 'treasury_topup', kind: 'TOP', reference, status: 'completed', amount: d.amount, admin: req.admin.id, description: 'Funds added' });
+      await post(c, t.id, 'Funds added to the treasury', [[ACC.cash, 'D', d.amount], [ACC.treasury, 'C', d.amount]]);
       if (await balanceOf(c, ACC.cash) > 1e15) throw conflict('The treasury can hold up to $10 trillion.'); // keeps every total exact
-      await audit(c, actor(req), 'treasury.topped_up', ['transaction', t.id], { amount: d.amount, reference, reason: d.reason });
+      await audit(c, actor(req), 'treasury.topped_up', ['transaction', t.id], { amount: d.amount, reference });
     }
     return balanceOf(c, ACC.treasury);
   });

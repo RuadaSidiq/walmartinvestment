@@ -298,16 +298,16 @@ test('phone notifications go only to real push services and dead ones are droppe
   const b = await customer(); ok(await sub(good, b)); await fund(a, 5_000); await deliverPush(async () => { throw new Error('went to the previous owner of this phone'); });
   await fund(b, 5_000); await deliverPush(async () => { throw Object.assign(new Error('gone'), { statusCode: 410 }); }); assert.ok(!await one(pool, 'SELECT 1 FROM push_subscriptions WHERE endpoint=$1', [good]));
 });
-test('only a super administrator can add to the treasury, once per request, on the record', async () => {
-  const bal = async () => ok(await A.super_admin.get('/treasury')).balance, before = await bal(), h = { 'idempotency-key': crypto.randomUUID() }, body = { amount: 10_000_000_000, reason: 'More demo money' };
+test('super and sub super administrators add funds with just an amount, once per request, on the record', async () => {
+  const bal = async () => ok(await A.super_admin.get('/treasury')).balance, before = await bal(), h = { 'idempotency-key': crypto.randomUUID() }, body = { amount: 10_000_000_000 };
   assert.equal(ok(await A.super_admin.post('/treasury/topup', body, h)).balance, before + body.amount); ok(await A.super_admin.post('/treasury/topup', body, h)); assert.equal(await bal(), before + body.amount);
-  for (const w of ['finance', 'auditor']) err(await A[w].post('/treasury/topup', body), 403); const S = new Client('/admin'); await pool.query(`INSERT INTO admin_users(email,name,role_id,password_hash) VALUES ('sub2@test.example','Sub','sub_super_admin',$1)`, [await hashSecret(PW)]); ok(await S.post('/login', { email: 'sub2@test.example', password: PW })); err(await S.post('/treasury/topup', body), 403);
-  err(await A.super_admin.post('/treasury/topup', { ...body, reason: '' }), 400); assert.ok(ok(await A.super_admin.get('/audit?q=topped')).rows.length); assert.ok((await ledgerHealth()).ok);
+  for (const w of ['finance', 'auditor']) err(await A[w].post('/treasury/topup', body), 403); const S = new Client('/admin'); await pool.query(`INSERT INTO admin_users(email,name,role_id,password_hash) VALUES ('sub2@test.example','Sub','sub_super_admin',$1)`, [await hashSecret(PW)]); ok(await S.post('/login', { email: 'sub2@test.example', password: PW })); assert.equal(ok(await S.post('/treasury/topup', body)).balance, before + 2 * body.amount);
+  for (const amount of [0, -5, 1.5, 'x']) err(await S.post('/treasury/topup', { amount }), 400); assert.ok(ok(await A.super_admin.get('/audit?q=topped')).rows.length); assert.ok((await ledgerHealth()).ok);
 });
 test('switches: each turns on and off freely, by the right people, and is recorded', async () => {
   const start = ok(await A.super_admin.get('/access')); assert.deepEqual(start.on, { demo: true, invite: false, bank: true, momo: true, phone: true, address: true, dateOfBirth: true, ssn: false, idDocument: false }); assert.match(start.code, /^\w{8}$/); assert.equal(ok(await A.auditor.get('/access')).code, null);
   err(await A.finance.post('/access', { key: 'demo', on: false }), 403); err(await A.auditor.post('/access', { key: 'bank', on: false }), 403); err(await flip('code', true), 400); err(await A.super_admin.call('PUT', '/settings/access', { demo: false }), 404);
-  for (const k of Object.keys(start.on)) { const was = start.on[k]; ok(await flip(k, !was)); assert.equal(ok(await A.super_admin.get('/access')).on[k], !was, k); if (k === 'demo') { err(await A.super_admin.post('/treasury/topup', { amount: 100, reason: 'Not allowed now' }), 409, 'demo_off'); err(await A.super_admin.post('/business-date', { days: 1 }), 409, 'demo_off'); } ok(await flip(k, was)); }
+  for (const k of Object.keys(start.on)) { const was = start.on[k]; ok(await flip(k, !was)); assert.equal(ok(await A.super_admin.get('/access')).on[k], !was, k); if (k === 'demo') { err(await A.super_admin.post('/treasury/topup', { amount: 100 }), 409, 'demo_off'); err(await A.super_admin.post('/business-date', { days: 1 }), 409, 'demo_off'); } ok(await flip(k, was)); }
   assert.deepEqual(ok(await A.super_admin.get('/access')), start); assert.ok(ok(await A.super_admin.get('/audit?q=switch')).rows.length >= 18);
 });
 test('invite code: only asked for while it is on', async () => {

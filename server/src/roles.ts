@@ -35,8 +35,8 @@ export const PERMISSIONS: Record<string, string> = {
 const all = Object.keys(PERMISSIONS), views = all.filter(p => p.endsWith('.view') && p !== 'outbox.view');
 export const ROLES: Record<string, [string, string, string[]]> = {
   super_admin: ['Super Administrator', 'Full control of the platform', all],
-  // Cannot add to the treasury or open sign-up to the public, and admin.ts stops it touching the two top roles.
-  sub_super_admin: ['Sub Super Administrator', 'Full control, except using the launch switch, adding to the treasury and managing Super and Sub Super Administrators', all.filter(p => !['treasury.topup', 'access.change'].includes(p))],
+  // Cannot use the switches, and admin.ts stops it touching the two top roles.
+  sub_super_admin: ['Sub Super Administrator', 'Full control, except using the launch switch and managing Super and Sub Super Administrators', all.filter(p => p !== 'access.change')],
   finance: ['Finance Administrator', 'Treasury, payments, payouts and reports', ['overview.view', 'customers.view', 'treasury.view', 'treasury.send', 'treasury.approve', 'transactions.view', 'transactions.reconcile', 'products.view', 'investments.view', 'returns.view', 'returns.calculate', 'returns.fund', 'payouts.approve', 'payouts.release', 'reports.view', 'reports.export']],
   investment_manager: ['Investment Manager', 'Products, applications and returns', ['overview.view', 'customers.view', 'products.view', 'products.manage', 'products.publish', 'investments.view', 'investments.approve', 'returns.view', 'returns.calculate', 'payouts.approve', 'reports.view']],
   support: ['Customer Support', 'Help customers with read-only access', ['support.answer', 'overview.view', 'customers.view', 'transactions.view', 'products.view', 'investments.view']],
