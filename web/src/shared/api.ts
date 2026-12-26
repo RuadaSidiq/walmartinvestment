@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 export class ApiError extends Error { status: number; code: string; fields: Record<string, string>;
-  constructor(status: number, e: any) { super(e?.message ?? 'Something went wrong. Try again.'); this.status = status; this.code = e?.code ?? 'error'; this.fields = e?.fields ?? {}; } }
+  constructor(status: number, e: any) { super(e?.message ?? (status >= 500 || status === 404 ? 'The app could not be reached. Close it, open it again and retry.' : 'Something went wrong. Try again.')); this.status = status; this.code = e?.code ?? 'error'; this.fields = e?.fields ?? {}; } }
 let onSignedOut = () => {};
 export const setSignedOut = (f: () => void) => { onSignedOut = f; };
 export async function api<T = any>(path: string, o: { method?: string; body?: unknown; key?: string } = {}): Promise<T> {

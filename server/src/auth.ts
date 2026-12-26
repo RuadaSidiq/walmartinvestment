@@ -114,7 +114,11 @@ r.post('/register', limit('register', 10, 3600), async (req, res) => {
 });
 r.post('/login', limit('login', 30, 900), async (req, res) => {
   const d = parse(z.object({ email: z.string().trim().toLowerCase(), password: z.string().min(1, 'Enter your password').max(128) }), req.body);
-  const u = await passwordLogin('users', d.email, d.password);
+  const u = await passwordLogin('users', d.email, d.password).catch(async e => {
+    // Staff often land here by habit. Only someone with the right password is told, and nothing is opened for them.
+    if (e.code === 'bad_login' && await passwordLogin('admin_users', d.email, d.password).then(a => a.status === 'active', () => false)) throw new AppError(409, 'staff_login', 'This is an administrator login. Sign in on the admin page.');
+    throw e;
+  });
   if (u.status !== 'active') throw new AppError(403, 'suspended', 'This account is suspended. Contact support.');
   await startSession(res, req, pool, 'c', u.id, u.totp_enabled);
   if (!u.totp_enabled) { await audit(pool, { type: 'customer', id: u.id, ip: req.ip }, 'customer.login'); }

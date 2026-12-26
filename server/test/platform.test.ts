@@ -107,6 +107,10 @@ test('role permissions', async () => {
   err(await c.get('/admin/customers'), 401); err(await new Client().get('/overview'), 401);
   const sup = new Client('/admin'); sup.cookie = c.cookie.replace('cf_session', 'cf_admin'); err(await sup.get('/customers'), 401);
 });
+test('staff who sign in on the customer page are pointed to the admin, only with the right password', async () => {
+  const x = new Client(); err(await x.post('/login', { email: 'auditor@test.example', password: PW }), 409, 'staff_login'); assert.equal(x.cookie, ''); err(await x.get('/me'), 401);
+  err(await x.post('/login', { email: 'auditor@test.example', password: 'wrong-pass-1' }), 401, 'bad_login'); err(await x.post('/login', { email: 'nobody@test.example', password: PW }), 401, 'bad_login');
+});
 test('CSRF header and foreign origins are refused', async () => {
   err(await new Client().post('/login', {}, { 'x-requested-with': '' }), 403); err(await new Client().post('/login', {}, { origin: 'https://evil.example' }), 403);
 });

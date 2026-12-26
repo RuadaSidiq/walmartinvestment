@@ -47,6 +47,10 @@ try {
     await btn(me, 'Finish profile').click(); await me.getByText('Enter your address').waitFor(); await me.getByLabel('Phone number').fill('202 555 0147'); assert.equal(await me.getByLabel('Country').inputValue(), 'United States'); await me.getByLabel('Home address').fill('2 Test Road, Boston'); await me.getByLabel('Date of birth').fill('1992-04-03');
     await me.screenshot({ path: 'e2e/shots/finish.png', fullPage: true }); await btn(me, 'Finish profile').click(); await me.getByRole('heading', { name: 'Send money' }).waitFor(); await me.getByText('Your account is waiting for approval').waitFor(); await me.goto(base); await me.locator('.money-now').waitFor(); assert.equal(await me.getByText(/approv/i).count(), 0, 'approval is not mentioned before a transaction'); await me.goto(base + '/profile');
   });
+  await step('an administrator on the customer page is shown the way', async () => {
+    const x = await app(phone); await x.goto(base + '/login'); await x.getByLabel('Email').fill('auditor@crestfield.example'); await x.getByLabel('Password', { exact: true }).fill('wrong-pass-1'); await btn(x, 'Sign in').click(); await x.getByRole('link', { name: 'Create one' }).waitFor();
+    await x.getByLabel('Password', { exact: true }).fill(adminPw); await btn(x, 'Sign in').click(); await x.getByRole('link', { name: 'Go to admin' }).click(); await x.getByLabel('Work email').waitFor(); await x.context().close();
+  });
   await step('biometric sign-in works with a platform authenticator', async () => {
     const cdp = await me.context().newCDPSession(me); await cdp.send('WebAuthn.enable'); await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
     await btn(me, 'Security').click(); await btn(me, 'Add this device').click(); await me.getByText('Biometric sign-in added').waitFor(); await btn(me, 'Account').click(); await btn(me, 'Sign out').click(); await btn(me, 'Use fingerprint or face').click(); await me.getByRole('heading', { name: 'Esi Walker' }).waitFor();
