@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { api, setSignedOut, useAction, useApi } from '../shared/api.ts';
-import { Button, Empty, ErrorNote, Failed, Field, Form, Logo, Spinner, Password } from '../shared/ui.tsx';
+import { Button, Empty, ErrorNote, Failed, Field, Form, Logo, Notice, Spinner, Password } from '../shared/ui.tsx';
 import { day } from '../shared/format.ts';
 import { Overview } from './Overview.tsx';
 import { Customer, Customers, Kyc } from './Customers.tsx';
@@ -23,10 +23,17 @@ const NAV: [string, [string, string, string][]][] = [
   ['Control', [['/reports', 'Reports', 'reports.view'], ['/audit', 'Audit log', 'audit.view'], ['/settings', 'Settings', 'settings.view'], ['/admins', 'Administrators', 'admins.manage'], ['/outbox', 'Message outbox', 'outbox.view']]],
 ];
 function Login({ done }: { done: () => Promise<void> }) {
-  const a = useAction(), [mfa, setMfa] = useState(false), [f, set] = useState({ email: '', password: '', code: '' });
+  const a = useAction(), [mfa, setMfa] = useState(false), [step, setStep] = useState<'in' | 'forgot' | 'reset'>('in'), [saved, setSaved] = useState(false), [f, set] = useState({ email: '', password: '', code: '' });
+  const go = (s: typeof step) => { a.setError(null); set(x => ({ ...x, password: '', code: '' })); setStep(s); };
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: any) => set({ ...f, [k]: e.target.value }) });
-  return <main className="a-login"><Logo /><h1>Administration</h1><ErrorNote e={a.error} /><Form onSubmit={() => a.run(async () => { if (mfa) { await api('/admin/login/totp', { body: { code: f.code } }); return done(); } const r = await api('/admin/login', { body: f }); if (r.mfaRequired) setMfa(true); else await done(); })}>
-    {mfa ? <Field label="Authenticator code"><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus {...bind('code')} /></Field> : <><Field label="Work email"><input type="email" autoComplete="username" {...bind('email')} /></Field><Field label="Password"><Password autoComplete="current-password" {...bind('password')} /></Field></>}<Button type="submit" busy={a.busy}>Sign in</Button></Form><p className="mute sm">Every action you take here is recorded in the audit log.</p></main>;
+  const email = <Field label="Work email" error={a.error?.fields.email}><input type="email" autoComplete="username" {...bind('email')} /></Field>;
+  if (step !== 'in') return <main className="a-login"><Logo /><h1>{step === 'forgot' ? 'Reset password' : 'New password'}</h1><ErrorNote e={a.error} />
+    {step === 'reset' && <Notice>If {f.email.trim()} is an administrator, a code is on its way to that inbox. Check spam too.</Notice>}
+    <Form onSubmit={() => a.run(async () => { if (step === 'forgot') { await api('/admin/password/forgot', { body: { email: f.email } }); return go('reset'); } await api('/admin/password/reset', { body: { email: f.email, code: f.code.trim(), password: f.password } }); setSaved(true); go('in'); })}>
+      {step === 'forgot' ? email : <><Field label="6-digit code" error={a.error?.fields.code}><input inputMode="numeric" autoComplete="one-time-code" {...bind('code')} /></Field><Field label="New password" error={a.error?.fields.password} hint="At least 10 characters with a number."><Password autoComplete="new-password" {...bind('password')} /></Field></>}
+      <Button type="submit" busy={a.busy}>{step === 'forgot' ? 'Email me a code' : 'Save password'}</Button></Form><p><button className="link" onClick={() => go('in')}>Back to sign in</button></p></main>;
+  return <main className="a-login"><Logo /><h1>Administration</h1>{saved && !a.error && <Notice>Password saved. Sign in with it now.</Notice>}<ErrorNote e={a.error} /><Form onSubmit={() => a.run(async () => { if (mfa) { await api('/admin/login/totp', { body: { code: f.code } }); return done(); } const r = await api('/admin/login', { body: f }); if (r.mfaRequired) setMfa(true); else await done(); })}>
+    {mfa ? <Field label="Authenticator code"><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus {...bind('code')} /></Field> : <>{email}<Field label="Password"><Password autoComplete="current-password" {...bind('password')} /></Field></>}<Button type="submit" busy={a.busy}>Sign in</Button></Form>{!mfa && <p><button className="link" onClick={() => go('forgot')}>Forgot password?</button></p>}<p className="mute sm">Every action you take here is recorded in the audit log.</p></main>;
 }
 export function App() {
   const q = useApi<Admin>('/admin/me'), [out, setOut] = useState(false), [menu, setMenu] = useState(false), loc = useLocation();

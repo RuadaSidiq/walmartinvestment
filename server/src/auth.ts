@@ -44,6 +44,7 @@ export async function createCustomer(c: Tx, d: z.infer<typeof newCustomer> & { p
   await notify(c, u.id, 'welcome', { name: d.firstName }, '/profile');
   return u;
 }
+export const ADMIN_CODE = `Your ${BRAND} admin code`;
 async function issueCode(c: Tx, user: { id: string; email: string; phone: string | null }, purpose: 'email' | 'phone' | 'reset') {
   const code = numericCode();
   await c.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL', [user.id, purpose]);
@@ -51,9 +52,16 @@ async function issueCode(c: Tx, user: { id: string; email: string; phone: string
   await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone! : user.email, `Your ${BRAND} code`, `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`, { live: purpose !== 'phone', secret: true });
   return code;
 }
-async function useCode(userId: string, purpose: string, code: string) {
+/** The staff outbox never shows this code, sent or not, so staff cannot use it to take over a higher login. */
+export async function issueAdminCode(c: Tx, a: { id: string; email: string }) {
+  const code = numericCode();
+  await c.query('UPDATE verification_codes SET used_at=now() WHERE admin_id=$1 AND used_at IS NULL', [a.id]);
+  await c.query(`INSERT INTO verification_codes(admin_id,purpose,code_hash,expires_at) VALUES ($1,'reset',$2,now()+interval '15 minutes')`, [a.id, codeHash(a.id + 'reset' + code)]);
+  await outbox(c, 'email', a.email, ADMIN_CODE, `Your ${BRAND} administrator password reset code is ${code}. It expires in 15 minutes. If you did not ask for it, ignore this email.`, { live: true, secret: true, meta: { link: '/admin' } });
+}
+export async function useCode(userId: string, purpose: string, code: string, owner: 'user_id' | 'admin_id' = 'user_id') {
   const r = await one(pool, `UPDATE verification_codes SET attempts=attempts+1 WHERE id=(SELECT id FROM verification_codes
-    WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL AND expires_at>now() AND attempts<5 ORDER BY id DESC LIMIT 1) RETURNING *`, [userId, purpose]);
+    WHERE ${owner}=$1 AND purpose=$2 AND used_at IS NULL AND expires_at>now() AND attempts<5 ORDER BY id DESC LIMIT 1) RETURNING *`, [userId, purpose]);
   const ok = r && r.code_hash === codeHash(userId + purpose + code) && (await pool.query('UPDATE verification_codes SET used_at=now() WHERE id=$1 AND used_at IS NULL', [r.id])).rowCount;
   if (!ok) throw bad('That code is wrong or has expired.', 'bad_code');
 }
@@ -68,7 +76,8 @@ export async function passwordLogin(table: 'users' | 'admin_users', email: strin
   const wrong = new AppError(401, 'bad_login', 'Email or password is incorrect.');
   if (!u) { await hashSecret(password); throw wrong; } // same work either way
   if (u.locked_until && new Date(u.locked_until) > new Date()) throw new AppError(423, 'locked', 'Too many failed sign-ins. Try again in 15 minutes.');
-  if (!await verifySecret(password, u.password_hash)) {
+  // Phones often add a space when a password is pasted or suggested.
+  if (!await verifySecret(password, u.password_hash) && (password === password.trim() || !await verifySecret(password.trim(), u.password_hash))) {
     await pool.query(`UPDATE ${table} SET failed_logins = CASE WHEN failed_logins>=4 THEN 0 ELSE failed_logins+1 END,
       locked_until = CASE WHEN failed_logins>=4 THEN now()+interval '15 minutes' END WHERE id=$1`, [u.id]);
     throw wrong;
@@ -143,6 +152,8 @@ r.post('/password/forgot', limit('forgot', 5, 900), async (req, res) => {
   hit('forgot:' + email, 4, 3600); // per address too, known or not, so nobody's inbox can be flooded
   const u = await one(pool, 'SELECT * FROM users WHERE email=$1', [email]);
   if (u) await tx(c => issueCode(c, u, 'reset'));
+  else if (await one(pool, `SELECT 1 FROM admin_users WHERE email=$1 AND status='active'`, [email]))
+    await outbox(pool, 'email', email, `Your ${BRAND} login`, 'Someone asked to reset this password on the customer page. This email belongs to an administrator, so reset it on the admin page with "Forgot password?".', { live: true, meta: { link: '/admin' } });
   res.json({ ok: true }); // identical whether or not the account exists
 });
 r.post('/password/reset', limit('reset', 10, 900), async (req, res) => {

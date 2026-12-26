@@ -213,6 +213,15 @@ test('two-factor sign-in, reused code, password reset, lockout, suspension', asy
   const s = await customer(false); ok(await A.compliance.post(`/customers/${s.id}/status`, { status: 'suspended', reason: 'Suspension test' })); err(await s.get('/overview'), 401); err(await new Client().post('/login', { email: s.email, password: PW }), 403, 'suspended');
   const l = await customer(false); for (let i = 0; i < 5; i++) err(await new Client().post('/login', { email: l.email, password: 'wrong-pass-1' }), 401); err(await new Client().post('/login', { email: l.email, password: PW }), 423, 'locked');
 });
+test('an administrator resets a forgotten password by email, and staff cannot read the code', async () => {
+  const email = 'forgot.me@test.example', x = new Client('/admin'); ok(await A.super_admin.post('/admins', { name: 'Forgetful', email, roleId: 'auditor', password: PW })); ok(await x.post('/login', { email, password: PW + ' ' }));
+  ok(await new Client('/admin').post('/password/forgot', { email })); ok(await new Client('/admin').post('/password/forgot', { email: 'nobody@test.example' }));
+  assert.doesNotMatch(ok(await A.super_admin.get('/outbox?q=' + email)).rows[0].body, /\d{6}/);
+  const sent = (await pool.query('SELECT body FROM message_outbox WHERE recipient=$1 ORDER BY id DESC LIMIT 1', [email])).rows[0].body, code = sent.match(/\d{6}/)[0], n = new Client('/admin');
+  err(await n.post('/password/reset', { email, code: code === '000000' ? '111111' : '000000', password: 'another-pass-8' }), 400, 'bad_code'); err(await n.post('/password/reset', { email: 'auditor@test.example', code, password: 'another-pass-8' }), 400, 'bad_code'); err(await n.post('/password/reset', { email, code, password: 'short' }), 400);
+  ok(await n.post('/password/reset', { email, code, password: 'another-pass-8' })); err(await x.get('/me'), 401); err(await n.post('/password/reset', { email, code, password: 'another-pass-9' }), 400, 'bad_code');
+  err(await n.post('/login', { email, password: PW }), 401, 'bad_login'); ok(await n.post('/login', { email, password: 'another-pass-8' }));
+});
 test('every admin list and report responds, in every format', async () => {
   for (const p of ['/overview', '/customers?q=user', '/kyc', '/treasury', '/transactions?type=transfer&external=1', '/fraud', '/products', '/categories', '/investments?q=user', '/payouts?status=overdue', '/returns/summary', '/returns/calendar', '/settings', '/admins', '/audit?q=login', '/outbox', '/reports']) ok(await A.super_admin.get(p));
   for (const { id } of ok(await A.super_admin.get('/reports')).rows) { ok(await A.auditor.get('/reports/' + id)); for (const f of ['csv', 'pdf']) { const r = await A.auditor.get(`/reports/${id}?format=${f}`); assert.equal(r.status, 200); } }

@@ -51,6 +51,10 @@ try {
     const x = await app(phone); await x.goto(base + '/login'); await x.getByLabel('Email').fill('auditor@crestfield.example'); await x.getByLabel('Password', { exact: true }).fill('wrong-pass-1'); await btn(x, 'Sign in').click(); await x.getByRole('link', { name: 'Create one' }).waitFor();
     await x.getByLabel('Password', { exact: true }).fill(adminPw); await btn(x, 'Sign in').click(); await x.getByRole('link', { name: 'Go to admin' }).click(); await x.getByLabel('Work email').waitFor(); await x.context().close();
   });
+  await step('forgotten administrator password: the way there and back', async () => {
+    const x = await app(phone); await x.goto(base + '/admin'); await btn(x, 'Forgot password?').click(); await x.getByLabel('Work email').fill('auditor@crestfield.example'); await btn(x, 'Email me a code').click();
+    await x.getByLabel('6-digit code').fill('000000'); await x.getByLabel('New password').fill('made-up-pass-2'); await btn(x, 'Save password').click(); await x.getByText('That code is wrong or has expired.').waitFor(); await btn(x, 'Back to sign in').click(); await btn(x, 'Sign in').waitFor(); await x.context().close();
+  });
   await step('biometric sign-in works with a platform authenticator', async () => {
     const cdp = await me.context().newCDPSession(me); await cdp.send('WebAuthn.enable'); await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
     await btn(me, 'Security').click(); await btn(me, 'Add this device').click(); await me.getByText('Biometric sign-in added').waitFor(); await btn(me, 'Account').click(); await btn(me, 'Sign out').click(); await btn(me, 'Use fingerprint or face').click(); await me.getByRole('heading', { name: 'Esi Walker' }).waitFor();

@@ -1,15 +1,15 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { lock, many, one, pool, tx, type Tx } from './db.ts';
-import { actor, adminAuth, amount, can, clearSession, dateRange, idemKey, isDate, like, limit, loadSession, page, parse, startSession, text, uuid, Where } from './http.ts';
+import { actor, adminAuth, amount, can, clearSession, dateRange, idemKey, isDate, like, hit, limit, loadSession, page, parse, startSession, text, uuid, Where } from './http.ts';
 import { AppError, bad, conflict, denied, missing } from './errors.ts';
 import { ACC, balanceOf, insertTx, newRef, poolCode, post, walletCode } from './ledger.ts';
 import { decrypt, hashSecret, sha256, verifySecret, refCode } from './crypto.ts';
-import { fullName, passwordLogin, passwordRule, phoneRule, totpRoutes, useTotp } from './auth.ts';
+import { ADMIN_CODE, fullName, issueAdminCode, passwordLogin, passwordRule, phoneRule, totpRoutes, useCode, useTotp } from './auth.ts';
 import { ABILITIES, EXTRA_LIMITS, levelOf, limitsFor, requireRoom, type Ability } from './limits.ts';
 import { setPhoto } from './people.ts';
 import { audit } from './audit.ts';
-import { notify, templateDefaults, templates } from './notify.ts';
+import { notify, outbox, templateDefaults, templates } from './notify.ts';
 import { fmt } from './money.ts';
 import { allSettings, businessDate, getSetting, putSetting, settingsSchema, type Key } from './settings.ts';
 import { activate, investmentDetail, INVESTMENT, INVESTMENT_FROM, PRODUCT, TAKEN } from './invest.ts';
@@ -29,6 +29,27 @@ r.post('/login', limit('alogin', 20, 900), async (req, res) => {
   await startSession(res, req, pool, 'a', a.id, a.totp_enabled);
   if (!a.totp_enabled) await audit(pool, { type: 'admin', id: a.id, ip: req.ip }, 'admin.login');
   res.json({ mfaRequired: a.totp_enabled });
+});
+r.post('/password/forgot', limit('aforgot', 5, 900), async (req, res) => {
+  const { email } = parse(z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email address') }), req.body);
+  hit('aforgot:' + email, 4, 3600);
+  const a = await one(pool, `SELECT id, email FROM admin_users WHERE email=$1 AND status='active'`, [email]);
+  if (a) await tx(c => issueAdminCode(c, a));
+  res.json({ ok: true }); // identical whether or not the account exists
+});
+r.post('/password/reset', limit('areset', 10, 900), async (req, res) => {
+  const d = parse(z.object({ email: z.string().trim().toLowerCase(), code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'), password: passwordRule }), req.body);
+  const a = await one(pool, `SELECT id, email FROM admin_users WHERE email=$1 AND status='active'`, [d.email]);
+  if (!a) throw bad('That code is wrong or has expired.', 'bad_code');
+  await useCode(a.id, 'reset', d.code, 'admin_id');
+  const h = await hashSecret(d.password);
+  await tx(async c => {
+    await c.query('UPDATE admin_users SET password_hash=$2, failed_logins=0, locked_until=NULL WHERE id=$1', [a.id, h]);
+    await c.query('DELETE FROM sessions WHERE admin_id=$1', [a.id]);
+    await outbox(c, 'email', a.email, 'Security alert', 'Your administrator password was changed and all devices were signed out. If this was not you, tell another Super Administrator now.', { live: true, meta: { link: '/admin' } });
+    await audit(c, { type: 'admin', id: a.id, ip: req.ip }, 'admin.password_reset');
+  });
+  res.json({ ok: true });
 });
 r.post('/login/totp', limit('atotp', 20, 900), async (req, res) => {
   const s = await loadSession(req, 'a');
@@ -621,5 +642,5 @@ r.get('/audit', can('audit.view'), async (req, res) => {
   res.json(await page(req, `l.*, coalesce(a.name, p.first_name||' '||p.last_name, 'System') who`, 'audit_logs l LEFT JOIN admin_users a ON a.id=l.actor_id LEFT JOIN customer_profiles p ON p.user_id=l.actor_id', w, 'l.id DESC', 40));
 });
 // A code on its way to a real inbox is hidden from staff, in search too.
-const OUTBOX_BODY = `(CASE WHEN secret AND status<>'held' THEN 'One-time code, hidden.' ELSE body END)`;
+const OUTBOX_BODY = `(CASE WHEN secret AND (status<>'held' OR subject='${ADMIN_CODE}') THEN 'One-time code, hidden.' ELSE body END)`;
 r.get('/outbox', can('outbox.view'), async (req, res) => { const w = new Where(); if (req.query.q) w.add(`(recipient ILIKE ? OR ${OUTBOX_BODY} ILIKE ?)`, like(req.query.q), like(req.query.q)); res.json(await page(req, `id, channel, recipient, subject, ${OUTBOX_BODY} body, status, error, created_at`, 'message_outbox', w, 'id DESC')); });
