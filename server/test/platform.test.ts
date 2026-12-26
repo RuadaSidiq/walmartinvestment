@@ -317,6 +317,9 @@ test('switches: each turns on and off freely, by the right people, and is record
   const start = ok(await A.super_admin.get('/access')); assert.deepEqual(start.on, { demo: true, invite: false, bank: true, momo: true, phone: true, address: true, dateOfBirth: true, ssn: false, idDocument: false }); assert.match(start.code, /^\w{8}$/); assert.equal(ok(await A.auditor.get('/access')).code, null);
   err(await A.finance.post('/access', { key: 'demo', on: false }), 403); err(await A.auditor.post('/access', { key: 'bank', on: false }), 403); err(await flip('code', true), 400); err(await A.super_admin.call('PUT', '/settings/access', { demo: false }), 404);
   for (const k of Object.keys(start.on)) { const was = start.on[k]; ok(await flip(k, !was)); assert.equal(ok(await A.super_admin.get('/access')).on[k], !was, k); if (k === 'demo') { err(await A.super_admin.post('/treasury/topup', { amount: 100 }), 409, 'demo_off'); err(await A.super_admin.post('/business-date', { days: 1 }), 409, 'demo_off'); } ok(await flip(k, was)); }
+  const five = ['phone', 'address', 'dateOfBirth', 'ssn', 'idDocument'], now = async () => ok(await A.super_admin.get('/access')).on; err(await A.auditor.post('/access', { key: 'everything', on: true }), 403);
+  for (const on of [true, false]) { ok(await flip('everything', on)); const x = await now(); assert.ok(five.every(k => x[k] === on)); assert.equal(x.bank, start.on.bank); assert.equal(x.demo, start.on.demo); }
+  for (const k of five) ok(await flip(k, start.on[k]));
   assert.deepEqual(ok(await A.super_admin.get('/access')), start); assert.ok(ok(await A.super_admin.get('/audit?q=switch')).rows.length >= 18);
 });
 test('invite code: only asked for while it is on', async () => {

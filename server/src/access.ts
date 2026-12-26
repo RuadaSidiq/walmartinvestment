@@ -5,6 +5,8 @@ import { AppError, conflict } from './errors.ts';
 import { codeHash } from './crypto.ts';
 type Access = SettingsMap['access'];
 export const SWITCHES = ['demo', 'invite', 'bank', 'momo', 'phone', 'address', 'dateOfBirth', 'ssn', 'idDocument'] as const satisfies readonly (keyof Access)[];
+/** What customers can be asked for. The `everything` switch sets them all at once. */
+export const ASKED = ['phone', 'address', 'dateOfBirth', 'ssn', 'idDocument'] as const satisfies readonly (typeof SWITCHES[number])[];
 /** Money made by hand and a business date moved by hand belong to demo mode. */
 export async function requireDemo(c: Db = pool) { if (!(await getSetting('access', c)).demo) throw conflict('Turn demo mode on in Settings to do this.', 'demo_off'); }
 export async function checkInvite(given: unknown) {

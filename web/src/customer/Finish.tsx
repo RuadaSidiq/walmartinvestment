@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, useAction } from '../shared/api.ts';
-import { Cake, Camera, Check, IdCard, MapPin, Phone, X } from 'lucide-react';
+import { Camera, Check, MapPin, Phone, UserRound, X } from 'lucide-react';
 import { Button, ErrorNote, Field, Form, Notice, useToast } from '../shared/ui.tsx';
 import { useMe } from './App.tsx';
 import { PhotoEdit, shrinkPage } from './Extras.tsx';
@@ -17,11 +17,11 @@ export function NeedProfile({ next }: { next: string }) {
 }
 type Details = { phone: string; country: string; address: string; dateOfBirth: string; ssn: string; idType: string; idFront: string; idBack: string };
 /** One card on the page. The icon turns into a tick when the card is filled in. */
-const Part = ({ icon: I, title, note, done, children }: { icon: typeof Phone; title: string; note?: string; done: boolean; children: ReactNode }) => <section className={'part' + (done ? ' done' : '')}>
-  <header><i>{done ? <Check size={18} /> : <I size={18} />}</i><div><h2>{title}</h2>{note && <p>{note}</p>}</div></header>{children}</section>;
+const Part = ({ icon: I, title, done, children }: { icon: typeof Phone; title: string; done: boolean; children: ReactNode }) => <section className={'part' + (done ? ' done' : '')}>
+  <header><i>{done ? <Check size={18} /> : <I size={18} />}</i><h2>{title}</h2></header>{children}</section>;
 function IdPhoto({ side, value, error, onChange }: { side: string; value: string; error?: string; onChange: (v: string) => void }) {
   const a = useAction();
-  return <div className="id-photo"><label className={value ? 'has' : ''}>{value ? <img src={'data:image/jpeg;base64,' + value} alt={'Your ID, ' + side} /> : <Camera size={24} />}<span>{a.busy ? 'Adding' : value ? <><Check size={16} />{side} added</> : side + ' of your ID'}</span><small>{value ? 'Tap to change' : 'Take or choose a photo'}</small><input type="file" accept="image/*" aria-label={side + ' of your ID'} onChange={e => { const f = e.target.files?.[0]; if (f) a.run(async () => onChange(await shrinkPage(f))); }} /></label>{(error || a.error) && <small className="err" role="alert">{a.error?.message ?? error}</small>}</div>;
+  return <div className="id-photo"><label className={value ? 'has' : ''}>{value ? <img src={'data:image/jpeg;base64,' + value} alt={'Your ID, ' + side} /> : <Camera size={24} />}<span>{a.busy ? 'Adding' : value ? <><Check size={16} />{side} added</> : side + ' of your ID'}</span><input type="file" accept="image/*" aria-label={side + ' of your ID'} onChange={e => { const f = e.target.files?.[0]; if (f) a.run(async () => onChange(await shrinkPage(f))); }} /></label>{(error || a.error) && <small className="err" role="alert">{a.error?.message ?? error}</small>}</div>;
 }
 /** Asks only for what administrators have switched on. */
 export function Finish() {
@@ -46,8 +46,8 @@ export function Finish() {
       {ask.phone && <Part icon={Phone} title="Phone" done={ok('phone')}><Field label="Phone number" error={err('phone')}><input type="tel" autoComplete="tel-national" placeholder="(202) 555-0147" {...bind('phone')} /></Field></Part>}
       {ask.address && <Part icon={MapPin} title="Where you live" done={ok('country', 'address')}><Field label="Country" error={err('country')}><select autoComplete="country-name" {...bind('country')}><option value="">Choose</option>{f.country && !COUNTRIES.includes(f.country) && <option>{f.country}</option>}{COUNTRIES.map(c => <option key={c}>{c}</option>)}</select></Field>
         <Field label="Home address" error={err('address')}><input autoComplete="street-address" maxLength={200} placeholder="Street, city, state and ZIP" {...bind('address')} /></Field></Part>}
-      {ask.dateOfBirth && <Part icon={Cake} title="Your birthday" note="You must be 18 or older." done={ok('dateOfBirth')}><Field label="Date of birth" error={err('dateOfBirth')}><input type="date" autoComplete="bday" {...bind('dateOfBirth')} /></Field></Part>}
-      {ask.ssn && <Part icon={IdCard} title="Tax ID" note="Stored encrypted. Staff see only the last four digits." done={ok('ssn')}><Field label="Social Security number" error={err('ssn')}><input inputMode="numeric" autoComplete="off" maxLength={11} placeholder="000-00-0000" value={f.ssn} onChange={e => { const d = e.target.value.replace(/\D/g, '').slice(0, 9); set({ ...f, ssn: [d.slice(0, 3), d.slice(3, 5), d.slice(5)].filter(Boolean).join('-') }); }} /></Field></Part>}
-      {ask.idDocument && <Part icon={Camera} title="Photo of your ID" note="Lay it flat in good light, with all four corners showing." done={ok('idFront', 'idBack')}><Field label="Your ID"><select {...bind('idType')}>{['Driver’s license', 'State ID', 'Passport'].map(x => <option key={x}>{x}</option>)}</select></Field><div className="id-photos"><IdPhoto side="Front" value={f.idFront} error={err('idFront')} onChange={idFront => set(x => ({ ...x, idFront }))} />{back && <IdPhoto side="Back" value={f.idBack} error={err('idBack')} onChange={idBack => set(x => ({ ...x, idBack }))} />}</div></Part>}
+      {(ask.dateOfBirth || ask.ssn) && <Part icon={UserRound} title="About you" done={ok('dateOfBirth', 'ssn')}>{ask.dateOfBirth && <Field label="Date of birth" error={err('dateOfBirth')}><input type="date" autoComplete="bday" {...bind('dateOfBirth')} /></Field>}
+        {ask.ssn && <Field label="Social Security number" error={err('ssn')}><input inputMode="numeric" autoComplete="off" maxLength={11} placeholder="000-00-0000" value={f.ssn} onChange={e => { const d = e.target.value.replace(/\D/g, '').slice(0, 9); set({ ...f, ssn: [d.slice(0, 3), d.slice(3, 5), d.slice(5)].filter(Boolean).join('-') }); }} /></Field>}</Part>}
+      {ask.idDocument && <Part icon={Camera} title="Photo of your ID" done={ok('idFront', 'idBack')}><Field label="Your ID"><select {...bind('idType')}>{['Driver’s license', 'State ID', 'Passport'].map(x => <option key={x}>{x}</option>)}</select></Field><div className="id-photos"><IdPhoto side="Front" value={f.idFront} error={err('idFront')} onChange={idFront => set(x => ({ ...x, idFront }))} />{back && <IdPhoto side="Back" value={f.idBack} error={err('idBack')} onChange={idBack => set(x => ({ ...x, idBack }))} />}</div></Part>}
       <ErrorNote e={a.error} /><div className="stick"><Button type="submit" className="full" busy={a.busy}>Finish profile</Button></div></Form></div>;
 }

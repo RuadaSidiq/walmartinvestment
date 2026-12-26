@@ -18,7 +18,7 @@ import { buildSchedule } from './calc.ts';
 import { ledgerHealth, REPORTS, runReport } from './reports.ts';
 import { cell, reportPdf, statementPdf } from './pdf.ts';
 import { phoneKey } from './phone.ts';
-import { requireDemo, SWITCHES } from './access.ts';
+import { ASKED, requireDemo, SWITCHES } from './access.ts';
 
 export const adminRoutes = Router();
 const r = adminRoutes;
@@ -590,9 +590,9 @@ r.put('/templates/:kind', can('settings.manage'), async (req, res) => {
 });
 r.get('/access', can('settings.view'), async (req, res) => { const { code, ...on } = await getSetting('access'); res.json({ on, code: req.perms!.has('customers.manage') ? code : null }); });
 r.post('/access', can('settings.manage', 'access.change'), async (req, res) => {
-  const d = parse(z.object({ key: z.enum(SWITCHES), on: z.boolean() }), req.body);
+  const d = parse(z.object({ key: z.enum([...SWITCHES, 'everything']), on: z.boolean() }), req.body);
   if (!req.perms!.has(d.key === 'demo' ? 'access.change' : 'settings.manage')) throw denied();
-  await tx(async c => { await lock(c, 'setting', 'access'); const a = await getSetting('access', c); await putSetting(c, 'access', { ...a, code: a.code || refCode(8), [d.key]: d.on }, req.admin.id); await audit(c, actor(req), d.on ? 'switch.turned_on' : 'switch.turned_off', ['setting', 'access'], { switch: d.key }); });
+  await tx(async c => { await lock(c, 'setting', 'access'); const a = await getSetting('access', c); await putSetting(c, 'access', { ...a, code: a.code || refCode(8), ...Object.fromEntries((d.key === 'everything' ? ASKED : [d.key]).map(k => [k, d.on])) }, req.admin.id); await audit(c, actor(req), d.on ? 'switch.turned_on' : 'switch.turned_off', ['setting', 'access'], { switch: d.key }); });
   res.json({ ok: true });
 });
 /** The old code and every link that holds it stop working. Accounts already opened stay. */
