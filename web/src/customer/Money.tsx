@@ -23,7 +23,7 @@ function Result({ t: first, again }: { t: any; again: () => void }) {
   useEffect(() => { if (t.status !== 'pending') return; const i = setInterval(q.reload, 5000); return () => clearInterval(i); }, [t.status, q.reload]);
   if (t.status === 'pending' && t.toBank) return <div className="stack slim sent"><div className="sent-top"><BankLogo name={t.institution} size={88} /><h1>{t.type === 'withdrawal' ? 'Withdrawal' : 'Transfer'} initiated</h1><p>{money(t.amount)} to {t.title} at {t.institution}</p></div>
     <Notice>Transfers outside our app, to other banks, can take up to <b>7 business days</b> to arrive. {cfg.brand} to {cfg.brand} is instant.</Notice>
-    <Rows items={[['Status', 'Processing'], ['Fee', t.fee ? money(t.fee) : 'Free'], ['Reference', t.reference]]} /><p className="mute center">We will tell you when the bank confirms it. If it does not, the money goes back to your wallet.</p>
+    <Rows items={[['Status', 'Processing'], ['Fee', t.fee ? money(t.fee) : 'Free'], ['Reference', t.reference]]} /><p className="mute center">We will tell you when it is paid. If it cannot be sent, the money goes back to your wallet.</p>
     <a className="btn primary full" href={`/api/transactions/${t.id}/receipt.pdf`} download><Download size={18} />Download receipt</a><div className="two-btn"><Button kind="ghost" onClick={again}>New payment</Button><Link className="btn ghost" to="/">Home</Link></div></div>;
   return <Flow title={t.status === 'completed' ? 'All done' : t.status === 'failed' ? 'Payment failed' : 'On its way'}>{t.status === 'pending' && <Notice>Waiting for the bank to confirm. We will tell you when it is done.</Notice>}<TxDetails t={t} /><div className="two-btn"><Button kind="ghost" onClick={again}>New payment</Button><Link className="btn primary" to="/">Home</Link></div></Flow>;
 }
@@ -41,7 +41,7 @@ export function Payment({ withdraw, leave }: { withdraw?: boolean; leave?: () =>
   const resolve = (acc: string, institution: string, routing: string, recipient: string) => a.run(async () => { setTo({ ...await api('/transfers/resolve', { body: { method: 'bank', account: acc, institution, routing, recipient } }), recipient }); setStep(2); });
   const getQuote = () => { const c = cents(amt); if (c) a.run(async () => { setQuote(await api('/fees/quote', { body: { kind, amount: c } })); setKey(newKey()); setPin(''); setStep(3); }); };
   const pay = (confirmDuplicate = false) => a.run(async () => { const b = { method: 'bank', account: to.account, institution: to.institution, routing: to.routing ?? '', amount: quote.amount, pin, confirmDuplicate }; setRes(await api(withdraw ? '/withdrawals' : '/transfers', { key, body: withdraw ? b : { ...b, recipient: to.recipient, note, saveAs: save ? label || to.name : '' } })); refresh(); });
-  if (opt.data && !opt.data.connected.bank) return <Flow title={noun} back={leave}><NoBank /></Flow>;
+  if (withdraw && opt.data && !opt.data.connected.bank) return <Flow title={noun} back={leave}><NoBank /></Flow>;
   if (notReady(me.user)) return <Flow title={noun}><NeedProfile next={withdraw ? '/withdraw' : '/send'} /></Flow>;
   if (me.user.restrictions.includes(withdraw ? 'withdraw' : 'send')) return <Flow title={noun}><Notice tone="warn">{withdraw ? 'Withdrawals are' : 'Sending is'} turned off on your account. <Link className="link" to="/support">Contact support</Link></Notice></Flow>;
   const limit = withdraw ? me.limits.withdrawTx : me.limits.perTx, daily = withdraw ? me.limits.withdrawDaily : me.limits.daily;

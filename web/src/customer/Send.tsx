@@ -13,14 +13,14 @@ type Person = { id: string; name: string; photo: string | null; verified: boolea
 const Who = ({ p }: { p: Person }) => <><b>{p.name}{p.verified && <BadgeCheck size={16} aria-label="Approved profile" />}</b><small>Account ending {p.tail}</small></>;
 const People = ({ rows, pick }: { rows: Person[]; pick: (p: Person) => void }) => <ul className="people">{rows.map(p => <li key={p.id}><button type="button" onClick={() => pick(p)}><Avatar name={p.name} photo={p.photo} size={46} /><span><Who p={p} /></span><ChevronRight size={18} /></button></li>)}</ul>;
 function Pick({ pick, bank }: { pick: (p: Person) => void; bank: () => void }) {
-  const [q, setQ] = useState(''), term = useDebounced(q.trim(), 220), list = useApi('/people'), opt = useApi('/payment-options'), cfg = useConfig(), joined = opt.data?.connected.bank, off = joined && !opt.data.methods.transfer_bank;
+  const [q, setQ] = useState(''), term = useDebounced(q.trim(), 220), list = useApi('/people'), opt = useApi('/payment-options'), cfg = useConfig(), off = opt.data && !opt.data.methods.transfer_bank;
   const found = useApi(term.length > 1 ? '/people/search?q=' + encodeURIComponent(term) : null), typing = q.trim().length > 1, ready = term === q.trim() && !found.loading;
   return <div className="stack slim send-pick"><h1>Send money</h1>
     <div className="find"><Search size={19} aria-hidden /><input type="search" aria-label="Who to pay" placeholder="Name, email, phone or account" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search" value={q} onChange={e => setQ(e.target.value)} /></div>
     <div aria-live="polite" aria-busy={typing && !ready}>{typing && (found.error ? <ErrorNote e={found.error} /> : found.data?.rows.length ? <People rows={found.data.rows} pick={pick} /> : ready && <p className="mute">No one matches “{term}”. Check the spelling, or try their email or account number.</p>)}</div>
     {!typing && <Loaded q={list}>{d => <>{d.recent.length > 0 && <section><h2>Recent</h2><ul className="faces">{d.recent.map((p: Person) => <li key={p.id}><button type="button" aria-label={p.name} onClick={() => pick(p)}><Avatar name={p.name} photo={p.photo} size={60} /><span>{p.name.split(' ')[0]}</span></button></li>)}</ul></section>}
       {d.suggested.length > 0 && <section><h2>Saved</h2><People rows={d.suggested} pick={pick} /></section>}
-      <section><h2>Another bank</h2><ul className="people ways"><li><button type="button" disabled={!joined || off} onClick={bank}><i className="bank-i"><Landmark size={20} /></i><span><b>Bank account</b><small>{opt.data && !joined ? 'No bank is connected yet' : off ? 'Not available right now' : 'Up to 7 business days'}</small></span><ChevronRight size={18} /></button></li></ul></section>
+      <section><h2>Another bank</h2><ul className="people ways"><li><button type="button" disabled={off} onClick={bank}><i className="bank-i"><Landmark size={20} /></i><span><b>Bank account</b><small>{off ? 'Not available right now' : 'Up to 7 business days'}</small></span><ChevronRight size={18} /></button></li></ul></section>
       <p className="mute sm">{cfg.brand} to {cfg.brand} is instant. Transfers outside our app, to other banks, can take up to 7 business days to arrive.</p></>}</Loaded>}</div>;
 }
 function Pay({ to, back, again }: { to: Person; back: () => void; again: () => void }) {

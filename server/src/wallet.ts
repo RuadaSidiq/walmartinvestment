@@ -55,7 +55,6 @@ const recipientShape = z.object({ method: z.enum(['internal', 'bank']), account:
 const named = (r: { method: string; account: string; to?: string }) => r.account.length > 2 || (r.method === 'internal' && !!r.to), NAMED = { path: ['account'], message: 'Choose who to pay' };
 type Recipient = { name: string; account: string; institution: string; routing?: string; userId?: string };
 async function resolve(user: any, r: { method: 'internal' | 'bank'; account: string; institution: string; routing: string; recipient: string; to?: string }): Promise<Recipient> {
-  if (r.method !== 'internal') await requireConnected();
   if (r.method !== 'internal') { const x = await sandbox.lookup(r); return { ...x, name: r.recipient || x.name, account: r.account }; }
   const u = r.to ? await findPerson(user.id, 'u.id=$1', r.to) : await findPerson(user.id, 'p.account_number=upper($1) OR u.email=lower($1) OR u.phone=$1', /^[+\d]/.test(r.account) ? phoneKey(r.account) : r.account);
   return { name: u.name, account: u.account_number, institution: '', userId: u.id };
@@ -70,7 +69,7 @@ export const txView = (t: any, me: string) => {
   const m = t.metadata;
   return { id: t.id, reference: t.reference, type: t.type, status: t.status, direction: incoming ? 'in' : 'out', amount: t.amount, fee: incoming && t.type === 'transfer_internal' ? 0 : t.fee,
     title: t.type === 'transfer_internal' ? (incoming ? m.senderName : t.to_name ?? m.accountName) : m.accountName ?? m.product ?? t.description, description: t.description, note: m.note,
-    account: incoming ? undefined : m.account, institution: m.institution, routing: m.routing || undefined, toBank: 'expectedBy' in m || undefined, failureReason: t.failure_reason, createdAt: t.created_at, completedAt: t.completed_at,
+    account: incoming ? undefined : m.account, institution: m.institution, routing: m.routing || undefined, toBank: 'expectedBy' in m || undefined, confirmation: m.confirmation, failureReason: t.failure_reason, createdAt: t.created_at, completedAt: t.completed_at,
     person: t.type === 'transfer_internal' ? { id: incoming ? t.user_id : t.counterparty_user_id, photo: (incoming ? t.from_photo : t.to_photo) ?? null } : undefined };
 };
 
@@ -124,7 +123,7 @@ r.post('/transfers', requireProfile, async (req, res) => {
   const d = parse(recipientShape.extend({ amount, note: z.string().trim().max(140).default(''), pin: z.string(), saveAs: z.string().trim().max(60).default(''), confirmDuplicate: z.boolean().default(false) }).refine(named, NAMED), req.body);
   requireAbility(req.user, 'send');
   const key = idemKey(req), kind = `transfer_${d.method}` as FeeKey, hash = sha256(JSON.stringify([kind, d.to ?? d.account, d.institution, d.amount, d.routing, d.recipient]));
-  await requireMethod(kind); if (d.method !== 'internal') await requireConnected();
+  await requireMethod(kind); // needs no connected bank: the team pays these from the Bank transfers page
   if (d.method === 'bank' && d.recipient.length < 2) throw new AppError(400, 'validation', 'Enter the name on the account.', { fields: { recipient: 'Enter the name on the account.' } });
   await requirePin(req.user.id, d.pin);
   const to = await resolve(req.user, d);

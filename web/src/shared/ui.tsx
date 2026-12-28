@@ -70,6 +70,7 @@ export function Modal({ title, onClose, children, wide, pop }: { title: string; 
   return createPortal(<dialog ref={ref} className={pop ? 'pop' : wide ? 'wide' : ''} aria-labelledby={pop ? undefined : id} aria-label={pop ? title : undefined} onCancel={e => { e.preventDefault(); onClose(); }} onMouseDown={e => e.target === ref.current && onClose()}>
     {pop ? children : <div className="modal"><header><h2 id={id}>{title}</h2><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={20} /></button></header>{children}</div>}</dialog>, document.body);
 }
+export function Copyable({ text, children }: { text: string; children?: ReactNode }) { const toast = useToast(); return <button type="button" className="link" title="Copy" onClick={() => navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast(text))}>{children ?? text}</button>; }
 /** Where a pop-up's button can take the customer. */
 export const POP_LINKS: Record<string, string> = { '/send': 'Send money', '/add': 'Add money', '/withdraw': 'Withdraw', '/invest': 'See investments', '/finish-profile': 'Finish profile', '/profile#limits': 'See my limits', '/support': 'Contact support' };
 /** The pop-up a customer sees, and the preview staff see while they write it. */

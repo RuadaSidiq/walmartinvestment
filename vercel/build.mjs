@@ -10,7 +10,8 @@ await b.write({ file: entry, format: 'esm', codeSplitting: false }); await b.clo
 const { fileList } = await nodeFileTrace([entry], { base: process.cwd() });
 for (const f of fileList) if (f !== entry && !f.startsWith('web')) { mkdirSync(dirname(join(fn, f)), { recursive: true }); cpSync(f, join(fn, f), { dereference: true }); }
 cpSync(entry, `${fn}/index.mjs`);
-cpSync('node_modules/pdfkit/js/data', `${fn}/node_modules/pdfkit/js/data`, { recursive: true }); // the fonts receipts use
+cpSync('node_modules/pdfkit/js/data', `${fn}/node_modules/pdfkit/js/data`, { recursive: true }); // the fonts reports use
+cpSync('server/fonts', `${fn}/server/fonts`, { recursive: true }); // and receipts
 writeFileSync(`${fn}/package.json`, '{"type":"module"}');
 writeFileSync(`${fn}/.vc-config.json`, JSON.stringify({ runtime: 'nodejs24.x', handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 60, regions: ['iad1'] }));
 cpSync('web/dist', `${out}/static`, { recursive: true });
@@ -22,6 +23,7 @@ writeFileSync(`${out}/config.json`, JSON.stringify({ version: 3, routes: [
   { src: '/.*', headers, continue: true },
   { src: '/assets/.*', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
   { handle: 'filesystem' },
+  { src: '/banks/.*', status: 404 }, // a bank with no logo shows its initials
   { src: '/assets/.*', status: 404, headers: { 'Cache-Control': 'no-store' } },
   { src: '/admin(?:/.*)?', dest: '/admin.html' },
   { src: '/.*', dest: '/index.html' },

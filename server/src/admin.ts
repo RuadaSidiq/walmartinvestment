@@ -11,6 +11,7 @@ import { setPhoto } from './people.ts';
 import { audit } from './audit.ts';
 import { notify, outbox, templateDefaults, templates } from './notify.ts';
 import { fmt } from './money.ts';
+import { byHand } from './provider.ts';
 import { allSettings, businessDate, getSetting, needsSecond, putSetting, settingsSchema, type Key } from './settings.ts';
 import { activate, investmentDetail, INVESTMENT, INVESTMENT_FROM, PRODUCT, TAKEN } from './invest.ts';
 import { approvePayout, releasePayout, runReturns } from './returns.ts';
@@ -71,7 +72,8 @@ async function waiting(req: Request) {
   const own = (await myApprovals(req)).on, may = (p: string) => req.perms!.has(p);
   return one(pool, `SELECT CASE WHEN $1 THEN (SELECT count(*) FROM approval_requests WHERE status='pending' AND NOT ($2 AND requested_by=$3)) ELSE 0 END approvals,
     CASE WHEN $4 THEN (SELECT count(*) FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE p.kyc_status IN ('none','pending') AND NOT u.is_demo AND u.status='active') ELSE 0 END kyc,
-    CASE WHEN $5 THEN (SELECT count(*) FROM support_messages WHERE status='open') ELSE 0 END support`, [may('treasury.approve'), own, req.admin.id, may('kyc.review'), may('support.answer')]);
+    CASE WHEN $5 THEN (SELECT count(*) FROM support_messages WHERE status='open') ELSE 0 END support,
+    CASE WHEN $6 THEN (SELECT count(*) FROM transactions WHERE status='pending' AND provider='sandbox' AND metadata ? 'expectedBy') ELSE 0 END bank`, [may('treasury.approve'), own, req.admin.id, may('kyc.review'), may('support.answer'), may('treasury.send')]);
 }
 totpRoutes(r, 'admin_users', req => req.admin);
 r.post('/security/password', async (req, res) => {
@@ -345,6 +347,17 @@ r.get('/transactions/:id', can('transactions.view'), async (req, res) => {
   res.json({ ...t, entries: await many(pool, `SELECT e.id, e.journal_id, j.description, a.code, CASE WHEN a.code LIKE 'wallet:%' THEN 'Customer wallet' ELSE a.name END account, e.side, e.amount, j.created_at FROM ledger_entries e JOIN ledger_journals j ON j.id=e.journal_id JOIN ledger_accounts a ON a.id=e.account_id WHERE j.transaction_id=$1 ORDER BY e.id`, [t.id]),
     events: t.provider_ref ? await many(pool, `SELECT * FROM payment_events WHERE payload->>'providerRef'=$1`, [t.provider_ref]) : [], flags: await many(pool, 'SELECT * FROM fraud_flags WHERE transaction_id=$1', [t.id]) });
 });
+const BANK_OUT = `t.id, t.reference, t.user_id, t.amount, t.status, t.created_at, t.failure_reason, p.first_name||' '||p.last_name customer, t.metadata->>'accountName' recipient, t.metadata->>'institution' bank, t.metadata->>'expectedBy' due, t.metadata->>'payingName' paying, t.metadata->>'confirmation' confirmation`;
+r.get('/bank-transfers', can('transactions.view'), async (req, res) => {
+  const s = z.enum(['pending', 'completed', 'failed']).catch('pending').parse(req.query.status);
+  res.json(await page(req, BANK_OUT, 'transactions t JOIN customer_profiles p ON p.user_id=t.user_id', new Where().add(`t.provider='sandbox' AND t.metadata->>'expectedBy' IS NOT NULL AND t.status=?`, s), s === 'pending' ? 't.created_at' : 't.completed_at DESC'));
+});
+r.post('/bank-transfers/:id/start', can('treasury.send'), async (req, res) => {
+  const id = uuid(req.params.id); await byHand(id, actor(req), req.admin.name, { start: true });
+  res.json(await one(pool, `SELECT ${BANK_OUT}, t.metadata->>'account' account, t.metadata->>'routing' routing FROM transactions t JOIN customer_profiles p ON p.user_id=t.user_id WHERE t.id=$1`, [id]));
+});
+r.post('/bank-transfers/:id/paid', can('treasury.send'), async (req, res) => { const d = parse(z.object({ confirmation: text(4, 60, 'Confirmation number') }), req.body); await byHand(uuid(req.params.id), actor(req), req.admin.name, d); res.json({ ok: true }); });
+r.post('/bank-transfers/:id/return', can('treasury.send'), async (req, res) => { const d = parse(z.object({ reason: text(5, 200, 'Reason') }), req.body); await byHand(uuid(req.params.id), actor(req), req.admin.name, { returned: d.reason.replace(/\.$/, '') }); res.json({ ok: true }); });
 r.post('/transactions/:id/reconcile', can('transactions.reconcile'), async (req, res) => {
   const t = await one(pool, `SELECT t.*, (SELECT payload FROM payment_events e WHERE e.payload->>'providerRef'=t.provider_ref LIMIT 1) ev FROM transactions t WHERE id=$1`, [uuid(req.params.id)]);
   if (!t?.provider) throw conflict('Only external payments are reconciled.');
