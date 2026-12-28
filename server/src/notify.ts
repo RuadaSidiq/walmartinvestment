@@ -9,7 +9,7 @@ export const templateDefaults: Record<string, T> = {
   deposit_failed: ['Your deposit did not go through', 'Nothing was added to your wallet. You can try again.', true, false],
   withdrawal: ['You withdrew {amount}', 'The money was paid to {to}.', true, true],
   transfer_sent: ['You sent {amount} to {to}', 'The money has arrived.', true, false],
-  transfer_waiting: ['{amount} to {to} is being processed', 'It can take up to 7 business days to reach {bank}, by {date}. If the bank does not confirm it by then, the money goes back to your wallet.', true, false],
+  transfer_waiting: ['Transfer initiated: {amount} to {to}', 'Transfers outside our app, to other banks, can take up to 7 business days to arrive. If {bank} does not confirm it, the money goes back to your wallet.', true, false],
   transfer_received: ['{from} sent you {amount}', 'The money is in your wallet and ready to use.', true, true],
   transfer_failed: ['Your payment to {to} did not go through', 'The amount and the fee are back in your wallet.', true, true],
   funds_received: ['You received {amount}', 'The money is in your wallet and ready to use.', true, true],

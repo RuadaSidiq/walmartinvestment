@@ -51,12 +51,12 @@ async function outgoingChecks(c: Tx, user: any, amt: number, account: string, co
 }
 const flagAll = async (c: Tx, userId: string, txId: string, flags: [string, string][]) => { for (const [r, d] of flags) await c.query('INSERT INTO fraud_flags(user_id,transaction_id,rule,detail) VALUES ($1,$2,$3,$4)', [userId, txId, r, d]); };
 
-const recipientShape = z.object({ method: z.enum(['internal', 'momo', 'bank']), account: z.string().max(200).default('').transform(s => s.replace(/\s/g, '')), to: z.string().uuid().optional(), institution: z.string().max(80).default(''), routing: z.string().max(20).default('').transform(s => s.replace(/\D/g, '')), recipient: z.string().trim().max(80).default('') });
+const recipientShape = z.object({ method: z.enum(['internal', 'bank']), account: z.string().max(200).default('').transform(s => s.replace(/\s/g, '')), to: z.string().uuid().optional(), institution: z.string().max(80).default(''), routing: z.string().max(20).default('').transform(s => s.replace(/\D/g, '')), recipient: z.string().trim().max(80).default('') });
 const named = (r: { method: string; account: string; to?: string }) => r.account.length > 2 || (r.method === 'internal' && !!r.to), NAMED = { path: ['account'], message: 'Choose who to pay' };
 type Recipient = { name: string; account: string; institution: string; routing?: string; userId?: string };
-async function resolve(user: any, r: { method: 'internal' | 'momo' | 'bank'; account: string; institution: string; routing: string; recipient: string; to?: string }): Promise<Recipient> {
-  if (r.method !== 'internal') await requireConnected(r.method);
-  if (r.method !== 'internal') { const x = await sandbox.lookup(r.method, r); return { ...x, name: r.recipient || x.name, account: r.account }; }
+async function resolve(user: any, r: { method: 'internal' | 'bank'; account: string; institution: string; routing: string; recipient: string; to?: string }): Promise<Recipient> {
+  if (r.method !== 'internal') await requireConnected();
+  if (r.method !== 'internal') { const x = await sandbox.lookup(r); return { ...x, name: r.recipient || x.name, account: r.account }; }
   const u = r.to ? await findPerson(user.id, 'u.id=$1', r.to) : await findPerson(user.id, 'p.account_number=upper($1) OR u.email=lower($1) OR u.phone=$1', /^[+\d]/.test(r.account) ? phoneKey(r.account) : r.account);
   return { name: u.name, account: u.account_number, institution: '', userId: u.id };
 }
@@ -70,7 +70,7 @@ export const txView = (t: any, me: string) => {
   const m = t.metadata;
   return { id: t.id, reference: t.reference, type: t.type, status: t.status, direction: incoming ? 'in' : 'out', amount: t.amount, fee: incoming && t.type === 'transfer_internal' ? 0 : t.fee,
     title: t.type === 'transfer_internal' ? (incoming ? m.senderName : t.to_name ?? m.accountName) : m.accountName ?? m.product ?? t.description, description: t.description, note: m.note,
-    account: incoming ? undefined : m.account, institution: m.institution, routing: m.routing || undefined, toBank: 'expectedBy' in m || undefined, expectedBy: t.status === 'pending' ? m.expectedBy : undefined, failureReason: t.failure_reason, createdAt: t.created_at, completedAt: t.completed_at,
+    account: incoming ? undefined : m.account, institution: m.institution, routing: m.routing || undefined, toBank: 'expectedBy' in m || undefined, failureReason: t.failure_reason, createdAt: t.created_at, completedAt: t.completed_at,
     person: t.type === 'transfer_internal' ? { id: incoming ? t.user_id : t.counterparty_user_id, photo: (incoming ? t.from_photo : t.to_photo) ?? null } : undefined };
 };
 
@@ -109,14 +109,14 @@ r.get('/transactions/:id', async (req, res) => res.json(txView(await mine(req), 
 r.get('/transactions/:id/receipt.pdf', async (req, res) => receiptPdf(res, txView(await mine(req), req.user.id), req.user, (await getSetting('support')).email));
 r.get('/banks', async (req, res) => { hit('banks:' + req.user.id, 240, 600); res.json({ rows: await findBanks(String(req.query.q ?? '').slice(0, 60)) }); });
 r.get('/banks/:routing', (req, res) => { hit('banks:' + req.user.id, 240, 600); const n = String(req.params.routing); res.json({ valid: validRouting(n), name: validRouting(n) ? bankOf(n) : null }); });
-r.get('/payment-options', async (_req, res) => { const { bank, momo } = await getSetting('access'); res.json({ connected: { bank, momo }, institutions: await getSetting('institutions'), methods: await getSetting('methods'), fees: await getSetting('fees') }); });
+r.get('/payment-options', async (_req, res) => { const { bank } = await getSetting('access'); res.json({ connected: { bank }, institutions: await getSetting('institutions'), methods: await getSetting('methods'), fees: await getSetting('fees') }); });
 
 r.post('/transfers/resolve', async (req, res) => {
   hit('resolve:' + req.user.id, 30, 600); // stops walking the customer list
   const { userId: _, ...x } = await resolve(req.user, parse(recipientShape.refine(named, NAMED), req.body)); res.json(x);
 });
 r.post('/fees/quote', async (req, res) => {
-  const d = parse(z.object({ kind: z.enum(['transfer_internal', 'transfer_momo', 'transfer_bank', 'withdrawal', 'deposit']), amount }), req.body);
+  const d = parse(z.object({ kind: z.enum(['transfer_internal', 'transfer_bank', 'withdrawal', 'deposit']), amount }), req.body);
   const fee = await feeFor(d.kind, d.amount);
   res.json({ amount: d.amount, fee, total: d.kind === 'deposit' ? d.amount - fee : d.amount + fee });
 });
@@ -124,7 +124,7 @@ r.post('/transfers', requireProfile, async (req, res) => {
   const d = parse(recipientShape.extend({ amount, note: z.string().trim().max(140).default(''), pin: z.string(), saveAs: z.string().trim().max(60).default(''), confirmDuplicate: z.boolean().default(false) }).refine(named, NAMED), req.body);
   requireAbility(req.user, 'send');
   const key = idemKey(req), kind = `transfer_${d.method}` as FeeKey, hash = sha256(JSON.stringify([kind, d.to ?? d.account, d.institution, d.amount, d.routing, d.recipient]));
-  await requireMethod(kind); if (d.method !== 'internal') await requireConnected(d.method);
+  await requireMethod(kind); if (d.method !== 'internal') await requireConnected();
   if (d.method === 'bank' && d.recipient.length < 2) throw new AppError(400, 'validation', 'Enter the name on the account.', { fields: { recipient: 'Enter the name on the account.' } });
   await requirePin(req.user.id, d.pin);
   const to = await resolve(req.user, d);
@@ -134,7 +134,7 @@ r.post('/transfers', requireProfile, async (req, res) => {
     const fee = await feeFor(kind, d.amount, c), w = walletCode(req.user.id), internal = d.method === 'internal';
     const senderName = `${req.user.first_name} ${req.user.last_name}`;
     const t = await insertTx(c, { type: kind, kind: 'TRF', status: internal ? 'completed' : 'pending', userId: req.user.id, counterparty: to.userId, amount: d.amount, fee, idem: key, hash,
-      description: internal ? 'Transfer' : `${d.method === 'momo' ? 'Mobile money' : 'Bank'} transfer`, provider: internal ? undefined : 'sandbox', metadata: { account: to.account, accountName: to.name, institution: to.institution, note: d.note, senderName, ...bankPart(d.method, to) } });
+      description: internal ? 'Transfer' : 'Bank transfer', provider: internal ? undefined : 'sandbox', metadata: { account: to.account, accountName: to.name, institution: to.institution, note: d.note, senderName, ...bankPart(d.method, to) } });
     if (internal) {
       await post(c, t.id, 'Internal transfer', [[w, 'D', d.amount + fee], [walletCode(to.userId!), 'C', d.amount], [ACC.fees, 'C', fee]]);
       await requireRoom(c, to.userId!, `${to.name} cannot receive that much right now.`);
@@ -142,7 +142,7 @@ r.post('/transfers', requireProfile, async (req, res) => {
       await notify(c, to.userId!, 'transfer_received', { balance: fmt(await balanceOf(c, walletCode(to.userId!))), amount: fmt(d.amount), from: senderName, ref: t.reference, note: d.note }, '/activity/' + t.id, req.user.id);
     } else {
       await post(c, t.id, 'External payment sent to provider', [[w, 'D', d.amount + fee], [ACC.clearing, 'C', d.amount + fee]]);
-      if (d.method === 'bank') await notify(c, req.user.id, 'transfer_waiting', { balance: fmt(await balanceOf(c, w)), amount: fmt(d.amount), to: to.name, bank: to.institution, date: t.metadata.expectedBy, ref: t.reference, note: d.note }, '/activity/' + t.id);
+      if (d.method === 'bank') await notify(c, req.user.id, 'transfer_waiting', { balance: fmt(await balanceOf(c, w)), amount: fmt(d.amount), to: to.name, bank: to.institution, ref: t.reference, note: d.note }, '/activity/' + t.id);
     }
     if (d.saveAs) await c.query('INSERT INTO beneficiaries(user_id,method,label,account,institution,account_name,routing) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING', [req.user.id, d.method, d.saveAs, to.account, to.institution, to.name, to.routing ?? '']);
     await flagAll(c, req.user.id, t.id, flags);
@@ -153,11 +153,11 @@ r.post('/transfers', requireProfile, async (req, res) => {
   res.status(201).json({ ...txView(full, req.user.id), balance: await balanceOf(pool, walletCode(req.user.id)) });
 });
 r.post('/withdrawals', requireProfile, async (req, res) => {
-  const d = parse(z.object({ method: z.enum(['momo', 'bank']), account: text(3, 40, 'Account').transform(s => s.replace(/\s/g, '')), institution: z.string().max(80), routing: recipientShape.shape.routing, amount, pin: z.string(), confirmDuplicate: z.boolean().default(false) }), req.body);
+  const d = parse(z.object({ method: z.literal('bank'), account: text(3, 40, 'Account').transform(s => s.replace(/\s/g, '')), institution: z.string().max(80), routing: recipientShape.shape.routing, amount, pin: z.string(), confirmDuplicate: z.boolean().default(false) }), req.body);
   const key = idemKey(req), hash = sha256(JSON.stringify(['withdrawal', d.method, d.account, d.institution, d.amount, d.routing]));
-  await requireMethod('withdrawal'); requireAbility(req.user, 'withdraw'); await requireConnected(d.method);
+  await requireMethod('withdrawal'); requireAbility(req.user, 'withdraw'); await requireConnected();
   await requirePin(req.user.id, d.pin);
-  const to = await resolve(req.user, { ...d, recipient: d.method === 'bank' ? `${req.user.first_name} ${req.user.last_name}` : '' });
+  const to = await resolve(req.user, { ...d, recipient: `${req.user.first_name} ${req.user.last_name}` });
   const t = await tx(async c => {
     const again = await replay(c, req.user.id, key, hash); if (again) return again;
     const flags = await outgoingChecks(c, req.user, d.amount, to.account, d.confirmDuplicate, 'withdraw');
@@ -171,15 +171,15 @@ r.post('/withdrawals', requireProfile, async (req, res) => {
   res.status(201).json(txView(t, req.user.id));
 });
 r.post('/deposits', requireProfile, async (req, res) => {
-  const d = parse(z.object({ method: z.enum(['momo', 'bank']), amount: amount.max(10_000_000, 'Deposits are capped at $100,000') }), req.body);
-  await requireMethod('deposit'); requireAbility(req.user, 'deposit'); await requireConnected(d.method);
+  const d = parse(z.object({ method: z.literal('bank'), amount: amount.max(10_000_000, 'Deposits are capped at $100,000') }), req.body);
+  await requireMethod('deposit'); requireAbility(req.user, 'deposit'); await requireConnected();
   const key = idemKey(req), hash = sha256(JSON.stringify(['deposit', d.method, d.amount]));
   const t = await tx(async c => {
     const again = await replay(c, req.user.id, key, hash); if (again) return again;
     const { n: open, total: waiting } = await one(c, `SELECT count(*) n, coalesce(sum(amount-fee),0) total FROM transactions WHERE user_id=$1 AND type='deposit' AND status='pending'`, [req.user.id]);
     if (open >= 5) throw conflict('Finish or cancel your pending deposits first.');
     await requireRoom(c, req.user.id, 'That would take you over the most your account can hold.', waiting + d.amount);
-    const t = await insertTx(c, { type: 'deposit', kind: 'DEP', status: 'pending', userId: req.user.id, amount: d.amount, fee: await feeFor('deposit', d.amount, c), idem: key, hash, provider: 'sandbox', description: d.method === 'momo' ? 'Mobile money deposit' : 'Bank deposit' });
+    const t = await insertTx(c, { type: 'deposit', kind: 'DEP', status: 'pending', userId: req.user.id, amount: d.amount, fee: await feeFor('deposit', d.amount, c), idem: key, hash, provider: 'sandbox', description: 'Bank deposit' });
     await audit(c, actor(req), 'deposit.created', ['transaction', t.id], { reference: t.reference, amount: d.amount });
     return t;
   });

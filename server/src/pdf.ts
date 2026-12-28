@@ -20,7 +20,6 @@ function start(res: Response, file: string, title: string, layout: 'portrait' | 
 const stamp = (v: any) => new Date(v).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 const rows = (d: PDFKit.PDFDocument, list: [string, string][]) => { for (const [k, v] of list) { const y = d.y; d.fontSize(10).fillColor(MUTE).text(k, 40, y, { width: 150 }); d.fillColor(INK).text(v, 200, y, { width: 340 }); d.moveDown(0.5); } };
 const KINDS: Record<string, string> = { transfer_internal: 'Transfer', transfer_bank: 'Bank transfer', transfer_momo: 'Mobile money transfer', withdrawal: 'Withdrawal', deposit: 'Deposit', payout: 'Investment payout' };
-const longDay = (v: string) => new Date(v.length === 10 ? v + 'T00:00:00Z' : v).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 /** One page. It says where the payment has really got to: a payment nobody has confirmed is never called paid. */
 export function receiptPdf(res: Response, t: any, u: any, help: string) {
   const d = new PDFDocument({ size: 'A4', margin: 0, info: { Title: `Receipt ${t.reference}` } }), W = d.page.width, X = 56, R = W - 56, me = `${u.first_name} ${u.last_name}`, out = t.direction === 'out', bank = t.type === 'transfer_bank' || t.toBank;
@@ -34,7 +33,7 @@ export function receiptPdf(res: Response, t: any, u: any, help: string) {
   d.fillColor(INK).font('Helvetica-Bold').fontSize(38); say(fmt(t.amount), X, 152);
   d.fontSize(11); const pw = d.widthOfString(state) + 28; d.roundedRect(R - pw, 154, pw, 28, 14).fill(tint); d.fillColor(tone); say(state, R - pw + 14, 163);
   let y = 218;
-  const note = t.status === 'failed' ? `${t.failureReason ?? 'This payment did not go through'}.${out ? ' The money and fee went back to the wallet.' : ''}` : t.status !== 'pending' ? '' : bank && out ? `Not paid yet. It can take up to 7 business days to arrive${t.expectedBy ? ', by ' + longDay(t.expectedBy) : ''}.` : 'Not paid yet. We are waiting for confirmation.';
+  const note = t.status === 'failed' ? `${t.failureReason ?? 'This payment did not go through'}.${out ? ' The money and fee went back to the wallet.' : ''}` : t.status !== 'pending' ? '' : bank && out ? 'Not paid yet. Transfers to other banks can take up to 7 business days to arrive.' : 'Not paid yet. We are waiting for confirmation.';
   if (note) { d.roundedRect(X, y, R - X, 42, 10).fill(tint); d.fillColor(tone).font('Helvetica').fontSize(11); say(note, X + 16, y + 15, { width: R - X - 32, height: 14, ellipsis: true, lineBreak: true }); y += 66; }
   const list = (title: string, items: [string, string | undefined | false][]) => {
     d.fillColor(GREEN).font('Helvetica-Bold').fontSize(12); say(title, X, y); y += 22;

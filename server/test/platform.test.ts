@@ -57,7 +57,7 @@ before(async () => {
     await pool.query('INSERT INTO admin_users(email,name,role_id,password_hash) VALUES ($1,$2,$2,$3)', [role + '@test.example', role, await hashSecret(PW)]);
     A[role] = new Client('/admin'); ok(await A[role].post('/login', { email: role + '@test.example', password: PW }));
   }
-  for (const k of ['bank', 'momo']) ok(await flip(k, true));
+  ok(await flip('bank', true));
   cat = ok(await A.investment_manager.post('/categories', { name: 'Test' })).id;
 });
 after(async () => { const h = await ledgerHealth(); server.close(); await pool.end(); assert.ok(h.ok, 'ledger must balance after every test: ' + JSON.stringify(h)); });
@@ -77,7 +77,7 @@ test('sign-up checks, and the profile is required before a first transaction', a
   for (const [o, f] of [[{ fullName: 'Esi' }, 'fullName'], [{ fullName: 'Esi evil.com' }, 'fullName'], [{ confirmPassword: 'other-pass-1' }, 'confirmPassword'], [{ email: 'no' }, 'email']] as const) { const r = await reg(o); err(r, 400); assert.ok(r.data.error.fields[f], f); }
   const c = await customer(false), to = await customer(false); await fund(c, 50_000);
   const send = () => c.post('/transfers', { method: 'internal', account: to.acc, amount: 1000, pin: PIN });
-  err(await send(), 403, 'profile_incomplete'); err(await c.post('/deposits', { method: 'momo', amount: 1000 }), 403, 'profile_incomplete'); err(await c.post('/withdrawals', { method: 'bank', account: '12345678', institution: 'Chase', amount: 100, pin: PIN }), 403, 'profile_incomplete');
+  err(await send(), 403, 'profile_incomplete'); err(await c.post('/deposits', { method: 'bank', amount: 1000 }), 403, 'profile_incomplete'); err(await c.post('/withdrawals', { method: 'bank', account: '12345678', institution: 'Chase', amount: 100, pin: PIN }), 403, 'profile_incomplete');
   for (const [o, f] of [[{ dateOfBirth: new Date().toISOString().slice(0, 10) }, 'dateOfBirth'], [{ dateOfBirth: '1990-02-31x' }, 'dateOfBirth'], [{ address: '' }, 'address'], [{ country: '' }, 'country'], [{ phone: '12' }, 'phone'], [{ phone: undefined }, 'phone']] as const) { const r = await c.post('/kyc', { ...PROFILE, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
   ok(await c.post('/kyc', PROFILE)); err(await c.post('/kyc', PROFILE), 409); err(await send(), 403, 'awaiting_approval'); assert.ok(ok(await A.compliance.get('/kyc')).rows.some((r: any) => r.id === c.id && r.kyc_status === 'pending')); err(await A.support.post(`/kyc/${c.id}/decide`, { approve: true }), 403);
   ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); err(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true }), 409); ok(await send());
@@ -158,12 +158,12 @@ test('limits for everybody and custom override; PIN lockout', async () => {
 });
 test('external payments: settle, fail with refund, signed webhooks only once', async () => {
   const a = await customer(); await fund(a, 100_000);
-  const send = (account: string) => a.post('/transfers', { method: 'momo', account, institution: 'Mobile Money', amount: 10_000, pin: PIN });
-  const good = ok(await send('0550001234')), failing = ok(await send('0550000000')); assert.equal(good.fee, 125); assert.equal(good.status, 'pending');
-  assert.equal(await wallet(a), 100_000 - 2 * 10_125);
+  const send = (account: string) => a.post('/transfers', { method: 'bank', account, institution: 'Chase', recipient: 'Jordan Lee', amount: 10_000, pin: PIN });
+  const good = ok(await send('0550001234')), failing = ok(await send('0550000000')); assert.equal(good.fee, 250); assert.equal(good.status, 'pending');
+  assert.equal(await wallet(a), 100_000 - 2 * 10_250);
   assert.equal(ok(await a.get('/transactions/' + good.id)).status, 'pending', 'nothing settles until the provider says so');
   for (const [t, st] of [[good, 'success'], [failing, 'failed']] as const) await report(await one(pool, 'SELECT * FROM transactions WHERE id=$1', [t.id]), st);
-  assert.equal(ok(await a.get('/transactions/' + good.id)).status, 'completed'); assert.equal(ok(await a.get('/transactions/' + failing.id)).status, 'failed'); assert.equal(await wallet(a), 100_000 - 10_125);
+  assert.equal(ok(await a.get('/transactions/' + good.id)).status, 'completed'); assert.equal(ok(await a.get('/transactions/' + failing.id)).status, 'failed'); assert.equal(await wallet(a), 100_000 - 10_250);
   ok(await A.finance.post(`/transactions/${good.id}/reconcile`));
   const dep = ok(await a.post('/deposits', { method: 'bank', amount: 7000 })), ref = (await one(pool, 'SELECT provider_ref FROM transactions WHERE id=$1', [dep.id])).provider_ref;
   const hook = (raw: string, ts: string, sig: string) => fetch(url + '/api/webhooks/payments', { method: 'POST', body: raw, headers: { 'x-timestamp': ts, 'x-signature': sig } });
@@ -259,13 +259,13 @@ test('bank transfers: found by routing number or name, never called paid until c
   assert.deepEqual((await find('chas'))[0], { name: 'Chase', routing: '', askRouting: false }); assert.equal((await find('first national bank'))[0].askRouting, true); assert.deepEqual(await find('x'), []);
   const base = { method: 'bank', account: '000123456789', recipient: 'Jordan Lee', amount: 100_000, pin: PIN }, pay = (o: object) => a.post('/transfers', { ...base, ...o }), field = (r: any, f: string) => { err(r, 400); assert.ok(r.data.error.fields?.[f], f); };
   field(await pay({ routing: '021000022' }), 'routing'); field(await pay({ institution: 'First National Bank' }), 'routing'); field(await pay({ institution: 'No Such Bank' }), 'routing'); field(await pay({ routing: '021000021', recipient: '' }), 'recipient'); field(await pay({ routing: '021000021', account: '12a' }), 'account');
-  const before = await wallet(a), t = ok(await pay({ routing: '021000021', institution: 'Wrong Name' })); assert.deepEqual([t.status, t.institution, t.title, t.routing], ['pending', 'Chase', 'Jordan Lee', '021000021']); assert.ok(t.expectedBy >= new Date(Date.now() + 8 * 86400_000).toISOString().slice(0, 10));
-  assert.equal(await wallet(a), before - t.amount - t.fee); const n = ok(await a.get('/notifications')).rows[0]; assert.equal(n.kind, 'transfer_waiting'); assert.match(n.title + n.body, /being processed.*7 business days/); assert.ok(!/sent|arrived|success/i.test(n.title));
+  const before = await wallet(a), t = ok(await pay({ routing: '021000021', institution: 'Wrong Name' })); assert.deepEqual([t.status, t.institution, t.title, t.routing], ['pending', 'Chase', 'Jordan Lee', '021000021']); const due = async (id: string) => (await one(pool, 'SELECT metadata FROM transactions WHERE id=$1', [id])).metadata.expectedBy, last = await due(t.id); assert.ok(last >= new Date(Date.now() + 8 * 86400_000).toISOString().slice(0, 10));
+  assert.equal(await wallet(a), before - t.amount - t.fee); const n = ok(await a.get('/notifications')).rows[0]; assert.equal(n.kind, 'transfer_waiting'); assert.match(n.title + n.body, /Transfer initiated.*7 business days/); assert.ok(!/sent|arrived|success|\d{4}-/i.test(n.title));
   const typed = ok(await pay({ institution: 'chase', amount: 50_000 })); assert.equal(typed.institution, 'Chase');
-  const { returnUnconfirmed } = await import('../src/provider.ts'); await returnUnconfirmed(t.expectedBy); assert.equal(ok(await a.get('/transactions/' + t.id)).status, 'pending', 'the last day itself still counts');
+  const { returnUnconfirmed } = await import('../src/provider.ts'); await returnUnconfirmed(last); assert.equal(ok(await a.get('/transactions/' + t.id)).status, 'pending', 'the last day itself still counts');
   await report(await one(pool, 'SELECT * FROM transactions WHERE id=$1', [typed.id]), 'success'); await returnUnconfirmed('2999-01-01'); await returnUnconfirmed('2999-01-01');
   assert.equal(ok(await a.get('/transactions/' + typed.id)).status, 'completed'); const back = ok(await a.get('/transactions/' + t.id)); assert.equal(back.status, 'failed'); assert.match(back.failureReason, /did not confirm/); assert.equal(await wallet(a), before - typed.amount - typed.fee);
-  const w = ok(await a.post('/withdrawals', { method: 'bank', account: '000123456789', institution: '', routing: '121000248', amount: 1_000, pin: PIN })); assert.equal(w.institution, 'Wells Fargo'); assert.ok(w.expectedBy);
+  const w = ok(await a.post('/withdrawals', { method: 'bank', account: '000123456789', institution: '', routing: '121000248', amount: 1_000, pin: PIN })); assert.equal(w.institution, 'Wells Fargo'); assert.ok(await due(w.id));
   const { businessDaysAfter } = await import('../src/banks.ts'); for (const [from, to] of [['2026-12-28', '2027-01-07'], ['2026-11-20', '2026-12-02'], ['2026-07-01', '2026-07-10'], ['2026-05-20', '2026-06-01']]) assert.equal(businessDaysAfter(new Date(from + 'T12:00:00Z'), 7), to, from);
 });
 test('every admin list and report responds, in every format', async () => {
@@ -312,14 +312,14 @@ test('limits set by staff hold for one account and for everybody', async () => {
   ok(await lim({})); assert.equal(ok(await a.get('/me')).limits.sendsPerDay, 2, 'a limit left out of the request is kept'); ok(await lim({ sendsPerDay: null, withdrawTx: null, withdrawDaily: null }));
   // The most an account can hold covers transfers, deposits and staff credits, and leaves nothing half done.
   ok(await A.compliance.post(`/customers/${b.id}/limits`, { perTx: null, daily: null, maxBalance: 10_000, reason: 'Small account' })); const before = [await wallet(a), await wallet(b)];
-  err(await send(9_000), 409, 'balance_limit'); assert.deepEqual([await wallet(a), await wallet(b)], before); err(await b.post('/deposits', { method: 'momo', amount: 9_000 }, { 'idempotency-key': crypto.randomUUID() }), 409, 'balance_limit'); err(await A.finance.post('/treasury/move', { userId: b.id, direction: 'credit', amount: 9_000, reason: 'Too much' }), 409, 'balance_limit'); assert.equal(await wallet(b), before[1]); ok(await send(7_900));
+  err(await send(9_000), 409, 'balance_limit'); assert.deepEqual([await wallet(a), await wallet(b)], before); err(await b.post('/deposits', { method: 'bank', amount: 9_000 }, { 'idempotency-key': crypto.randomUUID() }), 409, 'balance_limit'); err(await A.finance.post('/treasury/move', { userId: b.id, direction: 'credit', amount: 9_000, reason: 'Too much' }), 409, 'balance_limit'); assert.equal(await wallet(b), before[1]); ok(await send(7_900));
   const levels = ok(await A.super_admin.get('/settings')).settings.levels; ok(await A.super_admin.call('PUT', '/settings/levels', levels.map((l: any) => ({ ...l, withdrawTx: 2_000 })))); assert.match((await out(2_001)).data.error.message, /one withdrawal is \$20\.00/); ok(await A.super_admin.call('PUT', '/settings/levels', levels));
   err(await A.support.post(`/customers/${a.id}/limits`, { perTx: 1, daily: 1, reason: 'Not allowed' }), 403);
 });
 test('staff can switch features off, secure an account and leave notes', async () => {
   const a = await customer(), b = await customer(); await fund(a, 100_000); const c = (id: string, off: string[]) => A.compliance.post(`/customers/${id}/controls`, { off, reason: 'Testing switches' }), key = () => ({ 'idempotency-key': crypto.randomUUID() });
   const send = () => a.post('/transfers', { method: 'internal', to: b.id, amount: 1_000, pin: PIN }, key());
-  ok(await c(a.id, ['send', 'withdraw', 'deposit', 'invest'])); err(await send(), 403, 'restricted'); err(await a.post('/withdrawals', { method: 'bank', account: '1234567', institution: 'Chase', amount: 1_000, pin: PIN }, key()), 403, 'restricted'); err(await a.post('/deposits', { method: 'momo', amount: 1_000 }, key()), 403, 'restricted');
+  ok(await c(a.id, ['send', 'withdraw', 'deposit', 'invest'])); err(await send(), 403, 'restricted'); err(await a.post('/withdrawals', { method: 'bank', account: '1234567', institution: 'Chase', amount: 1_000, pin: PIN }, key()), 403, 'restricted'); err(await a.post('/deposits', { method: 'bank', amount: 1_000 }, key()), 403, 'restricted');
   err(await a.post('/investments', { productId: crypto.randomUUID(), versionId: crypto.randomUUID(), amount: 1_000, acceptTerms: true, pin: PIN }, key()), 403, 'restricted');
   ok(await c(a.id, [])); ok(await c(b.id, ['receive'])); err(await send(), 409, 'cannot_receive'); ok(await c(b.id, [])); ok(await send()); err(await c(b.id, []), 409);
   const act = (action: string) => A.compliance.post(`/customers/${a.id}/actions`, { action, reason: 'Testing actions' });
@@ -351,7 +351,7 @@ test('super and sub super administrators add funds with just an amount, once per
   for (const amount of [0, -5, 1.5, 'x']) err(await S.post('/treasury/topup', { amount }), 400); assert.ok(ok(await A.super_admin.get('/audit?q=topped')).rows.length); assert.ok((await ledgerHealth()).ok);
 });
 test('switches: each turns on and off freely, by the right people, and is recorded', async () => {
-  const start = ok(await A.super_admin.get('/access')); assert.deepEqual(start.on, { demo: true, invite: false, bank: true, momo: true, phone: true, address: true, dateOfBirth: true, ssn: false, idDocument: false }); assert.match(start.code, /^\w{8}$/); assert.equal(ok(await A.auditor.get('/access')).code, null);
+  const start = ok(await A.super_admin.get('/access')); assert.deepEqual(start.on, { demo: true, invite: false, bank: true, phone: true, address: true, dateOfBirth: true, ssn: false, idDocument: false }); assert.match(start.code, /^\w{8}$/); assert.equal(ok(await A.auditor.get('/access')).code, null);
   err(await A.finance.post('/access', { key: 'demo', on: false }), 403); err(await A.auditor.post('/access', { key: 'bank', on: false }), 403); err(await flip('code', true), 400); err(await A.super_admin.call('PUT', '/settings/access', { demo: false }), 404);
   for (const k of Object.keys(start.on)) { const was = start.on[k]; ok(await flip(k, !was)); assert.equal(ok(await A.super_admin.get('/access')).on[k], !was, k); if (k === 'demo') { err(await A.super_admin.post('/treasury/topup', { amount: 100 }), 409, 'demo_off'); err(await A.super_admin.post('/business-date', { days: 1 }), 409, 'demo_off'); } ok(await flip(k, was)); }
   const five = ['phone', 'address', 'dateOfBirth', 'ssn', 'idDocument'], now = async () => ok(await A.super_admin.get('/access')).on; err(await A.auditor.post('/access', { key: 'everything', on: true }), 403);
@@ -369,12 +369,12 @@ test('no bank connected: no way in or out, and nobody can add money to their own
   const a = await customer(), b = await customer(); await fund(a, 50_000); const dep = ok(await a.post('/deposits', { method: 'bank', amount: 7000 }));
   err(await a.post(`/deposits/${dep.id}/confirm`, { outcome: 'success' }), 404); err(await b.post(`/deposits/${dep.id}/cancel`), 404); assert.equal(await wallet(a), 50_000);
   assert.equal(ok(await a.post(`/deposits/${dep.id}/cancel`)).status, 'failed'); err(await a.post(`/deposits/${dep.id}/cancel`), 409); assert.equal(await wallet(a), 50_000);
-  for (const k of ['bank', 'momo']) ok(await flip(k, false));
+  ok(await flip('bank', false));
   try {
-    assert.deepEqual(ok(await a.get('/payment-options')).connected, { bank: false, momo: false });
-    for (const [method, institution] of [['bank', 'Chase'], ['momo', 'Mobile Money']]) { const to = { method, institution, account: '1234567890', amount: 1000, pin: PIN }; for (const [p, x] of [['/deposits', { method, amount: 1000 }], ['/withdrawals', to], ['/transfers', to], ['/transfers/resolve', to]] as const) err(await a.post(p, x), 409, 'not_connected'); }
+    assert.deepEqual(ok(await a.get('/payment-options')).connected, { bank: false });
+    for (const [method, institution] of [['bank', 'Chase']]) { const to = { method, institution, account: '1234567890', amount: 1000, pin: PIN }; for (const [p, x] of [['/deposits', { method, amount: 1000 }], ['/withdrawals', to], ['/transfers', to], ['/transfers/resolve', to]] as const) err(await a.post(p, x), 409, 'not_connected'); }
     assert.equal(await wallet(a), 50_000); ok(await a.post('/transfers', { method: 'internal', to: b.id, amount: 1000, pin: PIN }));
-  } finally { for (const k of ['bank', 'momo']) ok(await flip(k, true)); }
+  } finally { ok(await flip('bank', true)); }
 });
 test('finishing a profile asks only for what is switched on; ID and SSN stay encrypted', async () => {
   const c = await customer(false); for (const k of ['phone', 'address', 'dateOfBirth']) ok(await flip(k, false)); for (const k of ['ssn', 'idDocument']) ok(await flip(k, true));
@@ -405,7 +405,7 @@ test('a payment notice shows who, how much and the note, to both sides', async (
 test('names, support details and email wording are all set by administrators', async () => {
   const put = (k: string, v: object) => A.super_admin.call('PUT', '/settings/' + k, v), x = new Client();
   ok(await put('support', { email: 'help@test.example', phone: '', whatsapp: '(202) 555-0147', address: '', hours: 'Every day' })); assert.equal(ok(await x.get('/config')).support.whatsapp, '(202) 555-0147'); err(await put('support', { email: 'nope', phone: '', address: '', hours: '' }), 400);
-  ok(await put('institutions', { momo: ['Quick Cash'], bank: ['Harbour Bank'] })); const c = await customer(); assert.deepEqual(ok(await c.get('/payment-options')).institutions.bank, ['Harbour Bank']); assert.equal(ok(await c.post('/transfers/resolve', { method: 'bank', account: '12345678', institution: 'harbour bank' })).institution, 'Harbour Bank'); assert.equal(ok(await c.get('/banks?q=harbour b')).rows[0].name, 'Harbour Bank'); err(await c.post('/transfers/resolve', { method: 'bank', account: '12345678', institution: 'Unlisted Bank' }), 400); err(await c.post('/transfers/resolve', { method: 'momo', account: '0550001234', institution: 'Mobile Money' }), 400);
+  ok(await put('institutions', { bank: ['Harbour Bank'] })); const c = await customer(); assert.deepEqual(ok(await c.get('/payment-options')).institutions.bank, ['Harbour Bank']); assert.equal(ok(await c.post('/transfers/resolve', { method: 'bank', account: '12345678', institution: 'harbour bank' })).institution, 'Harbour Bank'); assert.equal(ok(await c.get('/banks?q=harbour b')).rows[0].name, 'Harbour Bank'); err(await c.post('/transfers/resolve', { method: 'bank', account: '12345678', institution: 'Unlisted Bank' }), 400); err(await c.post('/transfers/resolve', { method: 'momo', account: '0550001234', institution: 'Mobile Money' }), 400);
   err(await put('emails', { senderName: 'Bad <x@y.z>', footer: '' }), 400); ok(await put('emails', { senderName: 'Crestfield', footer: 'Hello' })); await pool.query(`DELETE FROM settings WHERE key IN ('support','institutions','emails')`);
 });
 test('sample people never appear in search or suggestions', async () => {

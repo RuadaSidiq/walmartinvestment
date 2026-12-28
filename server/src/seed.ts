@@ -69,7 +69,7 @@ function money(days: number, fn: (c: Tx) => Promise<any>) {
 for (const [i, u] of users.entries()) if (u.level) {
   const w = walletCode(u.id);
   money(u.joined - 1, async c => { const amt = (i + 3) * 400_000; const t = await insertTx(c, { type: 'treasury_credit', kind: 'ADJ', status: 'completed', userId: u.id, amount: amt, admin: admins.finance, description: 'Funds from the platform', metadata: { note: 'Starting funds' } }); await post(c, t.id, 'Funds sent', [[ACC.treasury, 'D', amt], [w, 'C', amt]]); return t; });
-  for (let k = u.joined - 2; k > 0; k -= 4) money(k, async c => { const amt = 15_000 + ((k * 7919 + i * 104729) % 90) * 1000; const t = await insertTx(c, { type: 'deposit', kind: 'DEP', status: 'completed', userId: u.id, amount: amt, description: 'Mobile money deposit', provider: 'sandbox' });
+  for (let k = u.joined - 2; k > 0; k -= 4) money(k, async c => { const amt = 15_000 + ((k * 7919 + i * 104729) % 90) * 1000; const t = await insertTx(c, { type: 'deposit', kind: 'DEP', status: 'completed', userId: u.id, amount: amt, description: 'Deposit', provider: 'sandbox' });
     await post(c, t.id, 'Deposit settled', [[ACC.cash, 'D', amt], [w, 'C', amt]]);
     await c.query('INSERT INTO payment_events(id,provider,payload) VALUES ($1,$2,$3)', ['evt_' + refCode(16), 'sandbox', JSON.stringify({ providerRef: t.provider_ref, status: 'success', amount: amt })]); return t; });
   for (let k = u.joined - 3; k > 0; k -= 5) { const to = users[(i + k) % 5 === i ? (i + 1) % 5 : (i + k) % 5]; if (to.joined <= k || to.id === u.id) continue;

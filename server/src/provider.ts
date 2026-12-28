@@ -1,26 +1,21 @@
 // Payment provider boundary. No provider is connected. An adapter sends outgoing payments and reports every
 // result to /api/webhooks/payments, signed. Until a report arrives a payment stays pending: nothing here settles one by itself.
 import { one, pool, tx, type Tx } from './db.ts';
-import { AppError, bad } from './errors.ts';
+import { AppError } from './errors.ts';
 import { sign, verifySignature, refCode } from './crypto.ts';
 import { ACC, post, walletCode, balanceOf } from './ledger.ts';
 import { notify } from './notify.ts';
-import { getSetting } from './settings.ts';
 import { audit, SYSTEM } from './audit.ts';
 import { checkBank } from './banks.ts';
 import { fmt } from './money.ts';
 export interface PaymentProvider {
   name: string;
-  lookup(method: 'momo' | 'bank', d: { account: string; institution: string; routing: string }): Promise<{ name: string; institution: string; routing: string }>;
+  lookup(d: { account: string; institution: string; routing: string }): Promise<{ name: string; institution: string; routing: string }>;
 }
 export const sandbox: PaymentProvider = {
   name: 'sandbox',
-  async lookup(method, { account, institution, routing }) {
-    const at = method === 'bank' ? await checkBank({ account, institution, routing }) : { institution, routing: '' };
-    if (method === 'momo') {
-      if (!(await getSetting('institutions')).momo.includes(institution)) throw bad('Choose a provider from the list.');
-      if (!/^\+?\d{9,15}$/.test(account)) throw bad('Enter a valid mobile money number.');
-    }
+  async lookup({ account, institution, routing }) {
+    const at = await checkBank({ account, institution, routing });
     if (account.endsWith('9999')) throw new AppError(404, 'no_recipient', 'No account was found for those details.');
     return { name: `Account ending ${account.slice(-4)}`, ...at };
   },

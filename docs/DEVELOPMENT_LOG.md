@@ -4,7 +4,7 @@
 Schema and migrations, double-entry ledger, sessions, audit log, roles, settings, demo seed. The database itself blocks unbalanced journals and edits to history.
 
 ## Phase 2: Accounts and wallet
-Registration, sign-in, email and phone codes, password reset, PIN, authenticator app, passkeys, identity checks. Deposits, withdrawals, internal, mobile money and bank transfers, beneficiaries, limits, PDF receipts, fraud flags. New accounts start at zero.
+Registration, sign-in, email and phone codes, password reset, PIN, authenticator app, passkeys, identity checks. Deposits, withdrawals, internal and bank transfers, beneficiaries, limits, PDF receipts, fraud flags. New accounts start at zero.
 
 ## Phase 3: Investments
 Categories, versioned products, marketplace, calculator, terms acceptance, holds for reviewed products, portfolio, early withdrawal.
@@ -56,7 +56,7 @@ Prepared for Netlify, after paid hosting was ruled out. The app runs unchanged a
 - **Support:** a page in the app, messages in the admin with answers, and contact details set in Settings. The email sender, footer, and bank names are set there too.
 
 ## Phase 13: Switches
-- Demo mode, invite code, bank, mobile money, and each detail asked in the profile (phone, address, date of birth, SSN, ID photos) are switches in Settings with no conditions.
+- Demo mode, invite code, bank, and each detail asked in the profile (phone, address, date of birth, SSN, ID photos) are switches in Settings with no conditions.
 - Nobody can add or withdraw money while no bank is connected, and the screens say so. The old button that completed a deposit by itself is gone, and so is the timer that completed withdrawals.
 - Sign-up asks for name, email and password. The phone number moved to the profile and needs no country code.
 

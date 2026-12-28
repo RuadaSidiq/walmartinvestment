@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BadgeCheck, Check, ChevronRight, Download, Search } from 'lucide-react';
+import { BadgeCheck, Check, ChevronRight, Download, Landmark, Search } from 'lucide-react';
 import { api, newKey, useAction, useApi } from '../shared/api.ts';
 import { Avatar, Button, ErrorNote, Field, Form, Loaded, Notice, Rows, useConfig, useDebounced } from '../shared/ui.tsx';
 import { cents, money, time } from '../shared/format.ts';
@@ -12,15 +12,16 @@ import { NudgePush } from './Extras.tsx';
 type Person = { id: string; name: string; photo: string | null; verified: boolean; tail: string };
 const Who = ({ p }: { p: Person }) => <><b>{p.name}{p.verified && <BadgeCheck size={16} aria-label="Approved profile" />}</b><small>Account ending {p.tail}</small></>;
 const People = ({ rows, pick }: { rows: Person[]; pick: (p: Person) => void }) => <ul className="people">{rows.map(p => <li key={p.id}><button type="button" onClick={() => pick(p)}><Avatar name={p.name} photo={p.photo} size={46} /><span><Who p={p} /></span><ChevronRight size={18} /></button></li>)}</ul>;
-function Pick({ pick, other }: { pick: (p: Person) => void; other: (m: 'momo' | 'bank') => void }) {
-  const [q, setQ] = useState(''), term = useDebounced(q.trim(), 220), list = useApi('/people'), opt = useApi('/payment-options');
+function Pick({ pick, bank }: { pick: (p: Person) => void; bank: () => void }) {
+  const [q, setQ] = useState(''), term = useDebounced(q.trim(), 220), list = useApi('/people'), opt = useApi('/payment-options'), cfg = useConfig(), joined = opt.data?.connected.bank, off = joined && !opt.data.methods.transfer_bank;
   const found = useApi(term.length > 1 ? '/people/search?q=' + encodeURIComponent(term) : null), typing = q.trim().length > 1, ready = term === q.trim() && !found.loading;
   return <div className="stack slim send-pick"><h1>Send money</h1>
     <div className="find"><Search size={19} aria-hidden /><input type="search" aria-label="Who to pay" placeholder="Name, email, phone or account" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search" value={q} onChange={e => setQ(e.target.value)} /></div>
     <div aria-live="polite" aria-busy={typing && !ready}>{typing && (found.error ? <ErrorNote e={found.error} /> : found.data?.rows.length ? <People rows={found.data.rows} pick={pick} /> : ready && <p className="mute">No one matches “{term}”. Check the spelling, or try their email or account number.</p>)}</div>
     {!typing && <Loaded q={list}>{d => <>{d.recent.length > 0 && <section><h2>Recent</h2><ul className="faces">{d.recent.map((p: Person) => <li key={p.id}><button type="button" aria-label={p.name} onClick={() => pick(p)}><Avatar name={p.name} photo={p.photo} size={60} /><span>{p.name.split(' ')[0]}</span></button></li>)}</ul></section>}
       {d.suggested.length > 0 && <section><h2>Saved</h2><People rows={d.suggested} pick={pick} /></section>}
-      <section><h2>Someone else</h2><ul className="people ways">{([['momo', 'Mobile money'], ['bank', 'Bank account']] as const).map(([m, l]) => { const joined = opt.data?.connected[m], off = joined && !opt.data.methods['transfer_' + m]; return <li key={m}><button type="button" disabled={!joined || off} onClick={() => other(m)}><span><b>{l}</b>{opt.data && !joined ? <small>{m === 'bank' ? 'No bank is connected yet' : 'Not connected yet'}</small> : off ? <small>Not available right now</small> : m === 'bank' && joined && <small>Up to 7 business days</small>}</span><ChevronRight size={18} /></button></li>; })}</ul></section></>}</Loaded>}</div>;
+      <section><h2>Another bank</h2><ul className="people ways"><li><button type="button" disabled={!joined || off} onClick={bank}><i className="bank-i"><Landmark size={20} /></i><span><b>Bank account</b><small>{opt.data && !joined ? 'No bank is connected yet' : off ? 'Not available right now' : 'Up to 7 business days'}</small></span><ChevronRight size={18} /></button></li></ul></section>
+      <p className="mute sm">{cfg.brand} to {cfg.brand} is instant. Transfers outside our app, to other banks, can take up to 7 business days to arrive.</p></>}</Loaded>}</div>;
 }
 function Pay({ to, back, again }: { to: Person; back: () => void; again: () => void }) {
   const { me, refresh } = useMe(), cfg = useConfig(), ov = useApi('/overview'), a = useAction(), first = to.name.split(' ')[0];
@@ -42,12 +43,12 @@ function Pay({ to, back, again }: { to: Person; back: () => void; again: () => v
       <div className="stick">{a.error?.code === 'possible_duplicate' ? <Button className="full" busy={a.busy} onClick={() => pay(true)}>Send again anyway</Button> : <Button type="submit" className="full" busy={a.busy} disabled={pin.length !== 4 || !me.user.hasPin}>Send {money(quote.amount)}</Button>}</div></Form>}</Flow>;
 }
 export function Send() {
-  const { me } = useMe(), [sp, setSp] = useSearchParams(), [to, setTo] = useState<Person | null>(null), [other, setOther] = useState<'momo' | 'bank' | null>(null), [n, setN] = useState(0);
+  const { me } = useMe(), [sp, setSp] = useSearchParams(), [to, setTo] = useState<Person | null>(null), [other, setOther] = useState(false), [n, setN] = useState(0);
   const asked = sp.get('to'), direct = useApi<Person>(asked && !notReady(me.user) ? '/people/' + encodeURIComponent(asked) : null), who = to ?? direct.data;
-  const reset = () => { setTo(null); setOther(null); setN(n + 1); if (asked) setSp({}, { replace: true }); };
+  const reset = () => { setTo(null); setOther(false); setN(n + 1); if (asked) setSp({}, { replace: true }); };
   if (notReady(me.user)) return <Flow title="Send money"><NeedProfile next="/send" /></Flow>;
   if (me.user.restrictions.includes('send')) return <Flow title="Send money"><Notice tone="warn">Sending is turned off on your account. <Link className="link" to="/support">Contact support</Link></Notice></Flow>;
-  if (other) return <Payment key={n} method={other} leave={reset} />;
+  if (other) return <Payment key={n} leave={reset} />;
   if (asked && !who) return direct.error ? <Flow title="Send money" back={reset}><ErrorNote e={direct.error} /></Flow> : <Loaded q={direct}>{() => null}</Loaded>;
-  return who ? <Pay key={who.id + n} to={who} back={reset} again={reset} /> : <Pick key={n} pick={p => { setTo(p); scrollTo(0, 0); }} other={setOther} />;
+  return who ? <Pay key={who.id + n} to={who} back={reset} again={reset} /> : <Pick key={n} pick={p => { setTo(p); scrollTo(0, 0); }} bank={() => setOther(true)} />;
 }

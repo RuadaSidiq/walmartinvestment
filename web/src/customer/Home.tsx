@@ -3,11 +3,12 @@ import { ArrowDownLeft, ArrowUpRight, ChevronRight, Landmark, Plus } from 'lucid
 import { useApi } from '../shared/api.ts';
 import { Avatar, Loaded } from '../shared/ui.tsx';
 import { day, money, TX } from '../shared/format.ts';
+import { BankLogo } from '../shared/BankLogo.tsx';
 import { useMe, useNews } from './App.tsx';
 import { InstallCard, NudgePush } from './Extras.tsx';
 import { needsProfile } from './Finish.tsx';
 /** One statement line: who or which way, what and when, amount. */
-export const TxRow = ({ t }: { t: any }) => { const [d, m] = day(t.createdAt).split(' '), I = t.direction === 'in' ? ArrowDownLeft : ArrowUpRight; return <Link to={'/activity/' + t.id} className="tx pic">{t.person ? <Avatar name={t.title} photo={t.person.photo} size={42} /> : <i className="way"><I size={20} /></i>}
+export const TxRow = ({ t }: { t: any }) => { const [d, m] = day(t.createdAt).split(' '), I = t.direction === 'in' ? ArrowDownLeft : ArrowUpRight; return <Link to={'/activity/' + t.id} className="tx pic">{t.person ? <Avatar name={t.title} photo={t.person.photo} size={42} /> : t.toBank ? <BankLogo name={t.institution} /> : <i className="way"><I size={20} /></i>}
   <span><b>{t.title || TX[t.type]}</b><small><time dateTime={t.createdAt}>{d} {m}</time>, {(t.person ? t.direction === 'in' ? 'received' : 'sent' : TX[t.type]).toLowerCase()}{t.status !== 'completed' && <em className={t.status}> {t.status}</em>}</small></span><b className={'num amt ' + (t.status === 'failed' ? 'struck' : t.direction)}>{t.direction === 'in' ? '+' : '-'}{money(t.amount)}</b></Link>; };
 /** Only the next thing to do, never the whole list. */
 function NextStep() {

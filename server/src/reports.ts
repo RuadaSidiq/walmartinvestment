@@ -12,7 +12,7 @@ export const REPORTS: Record<string, Def> = {
       LEFT JOIN (SELECT user_id, sum(principal) invested, sum(accrued_return-paid_return) accrued FROM investments WHERE status IN ('active','matured','pending_approval') GROUP BY 1) i ON i.user_id=p.user_id ORDER BY a.balance DESC` },
   deposits: txReport('Deposits', 'Deposits made by customers.', `t.type='deposit'`),
   withdrawals: txReport('Withdrawals', 'Withdrawals made by customers.', `t.type='withdrawal'`),
-  transfers: txReport('Transfers', 'Internal, mobile money and bank transfers.', `t.type LIKE 'transfer%'`),
+  transfers: txReport('Transfers', 'Transfers between customers and to banks.', `t.type LIKE 'transfer%'`),
   treasury: txReport('Treasury movements', 'Funds added, sent or removed by administrators.', `t.type IN ('treasury_credit','treasury_debit','pool_funding','opening','treasury_topup')`),
   investments: { title: 'Investments', note: 'Principal by contract. Projected returns are not guaranteed.', dated: true, total: 'principal', cols: [['created_at', 'Date', 'date'], ['reference', 'Reference'], ['customer', 'Customer'], ['product', 'Product'], ['principal', 'Principal', 'money'], ['projected_return', 'Projected return', 'money'], ['status', 'Status']],
     sql: `SELECT i.created_at, i.reference, ${cust} customer, v.name product, i.principal, i.projected_return, replace(i.status,'_',' ') status FROM investments i JOIN customer_profiles p ON p.user_id=i.user_id JOIN investment_product_versions v ON v.id=i.version_id WHERE i.created_at>=$1::date AND i.created_at<$2::date+1 ORDER BY i.created_at DESC` },
