@@ -1,5 +1,7 @@
 import PDFDocument from 'pdfkit';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Response } from 'express';
 import { BRAND } from './brand.ts';
 import { fmt } from './money.ts';
@@ -30,7 +32,8 @@ export function inWords(cents: number) {
   for (const [size, name] of [[1e12, ' trillion'], [1e9, ' billion'], [1e6, ' million'], [1e3, ' thousand'], [1, '']] as const) { const k = Math.floor(n / size); n %= size; if (k) out.push(small(k) + name); }
   const s = out.join(' ') || 'zero'; return `${s[0]!.toUpperCase()}${s.slice(1)} dollar${one ? '' : 's'} and ${String(cents % 100).padStart(2, '0')}/100`;
 }
-const FONTS = join(process.cwd(), 'server/fonts'), LINE = '#DDE5E0', PALE = '#F3F7F4', WARN = '#8A5A00', BAD = '#9B2C20';
+// Beside the source here, beside the one bundled file on Vercel.
+const FONTS = ['../fonts', './server/fonts'].map(p => fileURLToPath(new URL(p, import.meta.url))).find(p => existsSync(p))!, LINE = '#DDE5E0', PALE = '#F3F7F4', WARN = '#8A5A00', BAD = '#9B2C20';
 /** One page. It says where the payment has really got to: a payment nobody has confirmed is never called paid. */
 export function receiptPdf(res: Response, t: any, u: any, help: string) {
   const d = new PDFDocument({ size: 'LETTER', margin: 0, info: { Title: `Receipt ${t.reference}`, Author: BRAND } }), W = d.page.width, H = d.page.height, X = 54, R = W - X, FULL = R - X;
