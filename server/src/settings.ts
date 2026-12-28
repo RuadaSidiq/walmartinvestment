@@ -7,12 +7,12 @@ const cents = z.number().int().min(0).max(1e13);
 const fee = z.object({ flat: cents, bps: z.number().int().min(0).max(10000), cap: cents });
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a hex colour such as #123B2A');
 const level = z.object({ name: z.string().min(1).max(40), perTx: cents, daily: cents, sendsPerDay: z.number().int().min(0).max(10_000), withdrawTx: cents, withdrawDaily: cents, maxBalance: cents }); // maxBalance 0 means no maximum
-const names = z.array(z.string().trim().min(2, 'Each name needs at least 2 letters').max(60)).min(1, 'Add at least one').max(60);
+const anyNames = z.array(z.string().trim().min(2, 'Each name needs at least 2 letters').max(60)).max(60), names = anyNames.min(1, 'Add at least one');
 export const settingsSchema = {
   branding: z.object({ primary: colour, accent: colour, logoId: z.string().uuid().nullable(), tagline: z.string().max(120) }),
   support: z.object({ email: z.union([z.literal(''), z.string().trim().email('Enter a valid email address')]), whatsapp: z.string().max(40).default(''), phone: z.string().max(40), address: z.string().max(200), hours: z.string().max(100) }),
   emails: z.object({ senderName: z.string().trim().min(1, 'Enter a sender name').max(60).regex(/^[^<>"@,;:\\\r\n]+$/, 'Use letters, numbers and spaces'), footer: z.string().trim().max(300) }), // the sending address stays with the mail provider
-  institutions: z.object({ momo: names, bank: names }),
+  institutions: z.object({ momo: names, bank: anyNames }),
   fees: z.object({ transfer_internal: fee, transfer_momo: fee, transfer_bank: fee, withdrawal: fee, deposit: fee }),
   levels: z.array(level).length(3),
   kyc: z.object({ requiredForInvesting: z.boolean(), requiredForWithdrawal: z.boolean(), documentTypes: z.array(z.string().min(2).max(60)).min(1).max(10) }),
@@ -32,7 +32,7 @@ export const defaults: SettingsMap = {
   branding: { primary: '#123B2A', accent: '#C8F169', logoId: null, tagline: 'Move money. Grow steadily.' },
   support: { email: config.supportEmail, whatsapp: '', phone: '', address: '', hours: 'Mon to Fri, 8am to 6pm' },
   emails: { senderName: BRAND, footer: `You are receiving this because you have a ${BRAND} account.` },
-  institutions: { momo: ['Mobile Money', 'Cash Wallet'], bank: ['National Bank', 'Community Bank', 'Trust Bank'] },
+  institutions: { momo: ['Mobile Money', 'Cash Wallet'], bank: [] },
   fees: { transfer_internal: f(0, 0, 0), transfer_momo: f(50, 75, 2000), transfer_bank: f(200, 50, 5000), withdrawal: f(100, 50, 5000), deposit: f(0, 0, 0) },
   levels: [
     { name: 'Starter', perTx: 50_000, daily: 100_000, sendsPerDay: 20, withdrawTx: 50_000, withdrawDaily: 100_000, maxBalance: 0 },

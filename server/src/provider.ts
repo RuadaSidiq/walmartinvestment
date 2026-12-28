@@ -7,18 +7,22 @@ import { ACC, post, walletCode, balanceOf } from './ledger.ts';
 import { notify } from './notify.ts';
 import { getSetting } from './settings.ts';
 import { audit, SYSTEM } from './audit.ts';
+import { checkBank } from './banks.ts';
 import { fmt } from './money.ts';
 export interface PaymentProvider {
   name: string;
-  lookup(method: 'momo' | 'bank', account: string, institution: string): Promise<{ name: string }>;
+  lookup(method: 'momo' | 'bank', d: { account: string; institution: string; routing: string }): Promise<{ name: string; institution: string; routing: string }>;
 }
 export const sandbox: PaymentProvider = {
   name: 'sandbox',
-  async lookup(method, account, institution) {
-    if (!(await getSetting('institutions'))[method].includes(institution)) throw bad('Choose a provider from the list.');
-    if (method === 'momo' ? !/^\+?\d{9,15}$/.test(account) : !/^\d{8,17}$/.test(account)) throw bad(method === 'momo' ? 'Enter a valid mobile money number.' : 'Enter a valid account number (8 to 17 digits).');
+  async lookup(method, { account, institution, routing }) {
+    const at = method === 'bank' ? await checkBank({ account, institution, routing }) : { institution, routing: '' };
+    if (method === 'momo') {
+      if (!(await getSetting('institutions')).momo.includes(institution)) throw bad('Choose a provider from the list.');
+      if (!/^\+?\d{9,15}$/.test(account)) throw bad('Enter a valid mobile money number.');
+    }
     if (account.endsWith('9999')) throw new AppError(404, 'no_recipient', 'No account was found for those details.');
-    return { name: `Account ending ${account.slice(-4)}` };
+    return { name: `Account ending ${account.slice(-4)}`, ...at };
   },
 };
 /** Handles a signed provider callback. Safe to receive any number of times. */
@@ -45,6 +49,12 @@ async function settle(c: Tx, t: any, status: 'success' | 'failed', reason = 'Dec
   const vars = { balance: fmt(await balanceOf(c, w)), amount: fmt(t.amount), ref: t.reference, to: t.metadata.accountName ?? 'your account' };
   await notify(c, t.user_id, incoming ? (ok ? 'deposit' : 'deposit_failed') : !ok ? 'transfer_failed' : t.type === 'withdrawal' ? 'withdrawal' : 'transfer_sent', vars, '/activity/' + t.id);
   await audit(c, SYSTEM, `payment.${ok ? 'settled' : 'failed'}`, ['transaction', t.id], { reference: t.reference, reason: ok ? undefined : reason });
+}
+/** With no provider connected nobody can confirm a bank payment, so when its last day has passed the money goes back to the wallet.
+ *  A connected provider has its own name here and reports its own failures, so a payment it is still sending is never returned twice. */
+export async function returnUnconfirmed(today = new Date().toISOString().slice(0, 10)) {
+  const { rows } = await pool.query(`SELECT id FROM transactions WHERE status='pending' AND provider='sandbox' AND metadata ? 'expectedBy' AND metadata->>'expectedBy'<$1 LIMIT 200`, [today]);
+  for (const { id } of rows) await tx(async c => { const t = await one(c, `SELECT * FROM transactions WHERE id=$1 AND status='pending' FOR UPDATE`, [id]); if (t) await settle(c, t, 'failed', 'The bank did not confirm this payment in time'); });
 }
 /** Goes through the same signed door a provider uses. The app itself only ever reports a cancellation: success has to come from the provider. */
 export async function report(t: any, status: 'success' | 'failed', reason?: string) {

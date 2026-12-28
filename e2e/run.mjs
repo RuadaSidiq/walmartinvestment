@@ -1,7 +1,7 @@
 // Full journey through both apps in Chromium, on a throwaway database. Needs `npm run build` first.
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { readFileSync, rmSync, mkdirSync } from 'node:fs';
+import { readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import pg from 'pg';
@@ -158,7 +158,7 @@ try {
   // Nothing a customer or colleague can see may call itself a demo. The one exception is the launch switch in Settings.
   await step('pop-up messages: help someone whose payment was stopped, then write to everybody', async () => {
     current = me; const api = (m, u, b) => me.evaluate(async ([m, u, b]) => (await fetch('/api' + u, { method: m, headers: { 'content-type': 'application/json', 'x-requested-with': 'crestfield', 'idempotency-key': crypto.randomUUID() }, body: b && JSON.stringify(b) })).status, [m, u, b]);
-    await me.goto(base); assert.equal(await api('POST', '/withdrawals', { method: 'bank', account: '12345678', institution: 'National Bank', amount: 100000, pin: '2580' }), 409);
+    await me.goto(base); assert.equal(await api('POST', '/withdrawals', { method: 'bank', account: '12345678', institution: 'Chase', amount: 100000, pin: '2580' }), 409);
     current = boss; await boss.goto(base + '/admin/messages'); await btn(boss.getByRole('row', { name: /Esi Walker/ }), 'Help').click(); const d = boss.getByRole('dialog'); await d.getByLabel('Message').waitFor(); assert.match(await d.getByLabel('Message').inputValue(), /not connected yet/); await d.getByLabel('Title').fill('About your withdrawal'); await d.locator('.phone h2', { hasText: 'About your withdrawal' }).waitFor(); await d.getByLabel('Title').fill('About your payment'); await boss.waitForTimeout(250); await boss.screenshot({ path: 'e2e/shots/compose.png' }); await btn(d, 'Send message').click(); await boss.getByText('Message sent').first().waitFor(); await boss.screenshot({ path: 'e2e/shots/messages.png', fullPage: true });
     current = me; await me.bringToFront(); await me.reload(); const p = me.getByRole('dialog'); await p.getByRole('heading', { name: 'About your payment' }).waitFor(); await me.waitForTimeout(350); await me.screenshot({ path: 'e2e/shots/popup.png' }); await btn(p, 'Send money').click(); await me.getByRole('heading', { name: 'Send money' }).waitFor(); await p.waitFor({ state: 'detached' });
     current = boss; await btn(boss, /^Everybody/, false).click(); await boss.getByLabel('Title').fill('Holiday hours'); await boss.getByLabel('Message').fill('Support is open from 10am today.'); await btn(boss, 'Send to everybody').click(); await boss.getByText(/Sent to \d+ people/).waitFor();
@@ -182,6 +182,17 @@ try {
     await box.fill(mail); await btn(form, 'Save').click(); await boss.waitForFunction(async m => (await (await fetch('/api/config')).json()).support.email === m, mail); await boss.screenshot({ path: 'e2e/shots/support-email.png' });
     const x = current = await app(phone); for (const p of ['/', '/login']) { await x.goto(base + p); await x.getByText(mail).first().waitFor(); } current = me; await me.goto(base + '/support'); await me.locator(`a[href="mailto:${mail}"]`).first().waitFor(); await x.context().close();
     current = boss; await box.fill(was); await btn(form, 'Save').click(); await boss.waitForFunction(async m => (await (await fetch('/api/config')).json()).support.email === m, was);
+  });
+  await step('paying a bank account by routing number or bank name, with a receipt that says processing', async () => {
+    current = boss; await boss.goto(base + '/admin/settings'); await flip('Bank', true);
+    current = me; await me.goto(base + '/send'); await btn(me, /^Bank account/, false).click(); const pick = me.getByLabel('Bank name or routing number'); await pick.fill('021000022'); await me.getByText('Check the 9 digits').waitFor();
+    await pick.fill('wells'); await btn(me, 'Wells Fargo').waitFor(); await me.screenshot({ path: 'e2e/shots/bank-search.png' }); await pick.fill('021000021'); await me.locator('.picked-bank', { hasText: 'Chase' }).waitFor();
+    await me.getByLabel('Account number').fill('000123456789'); await me.getByLabel('Name on the account').fill('Jordan Lee'); await me.screenshot({ path: 'e2e/shots/bank-form.png' }); await btn(me, 'Continue').click();
+    for (const k of '250') await btn(me, k).click(); await btn(me, 'Review').click(); await me.getByText('Up to 7 business days').waitFor(); await me.screenshot({ path: 'e2e/shots/bank-review.png', fullPage: true }); for (const k of '2580') await btn(me, k).click(); await btn(me, /^Send \$/, false).click();
+    await me.getByRole('heading', { name: 'Transfer submitted' }).waitFor(); await me.screenshot({ path: 'e2e/shots/bank-sent.png', fullPage: true }); const [dl] = await Promise.all([me.waitForEvent('download'), me.getByRole('link', { name: 'Download receipt' }).click()]); await dl.saveAs('e2e/shots/receipt-bank.pdf');
+    const done = (await (await me.request.get(base + '/api/transactions?type=transfer&status=completed')).json()).rows[0]; writeFileSync('e2e/shots/receipt-instant.pdf', await (await me.request.get(base + `/api/transactions/${done.id}/receipt.pdf`)).body());
+    for (const f of ['bank', 'instant']) assert.equal(readFileSync(`e2e/shots/receipt-${f}.pdf`, 'latin1').match(/\/Type \/Page\b/g).length, 1, 'one page');
+    current = boss; await boss.goto(base + '/admin/settings'); await flip('Bank', false);
   });
   await step('no demo or test wording on any screen, message, receipt or report', async () => {
     const BAD = /\b(demo|sandbox|test|testing|pretend|fake|dummy|simulat\w*|no real money|placeholder|lorem)\b/i, own = s => s.replace(/\S+@test\.example|2 Test Road, Boston/g, ''), hits = [];

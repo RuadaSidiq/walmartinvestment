@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BadgeCheck, Check, ChevronRight, Search } from 'lucide-react';
+import { BadgeCheck, Check, ChevronRight, Download, Search } from 'lucide-react';
 import { api, newKey, useAction, useApi } from '../shared/api.ts';
 import { Avatar, Button, ErrorNote, Field, Form, Loaded, Notice, Rows, useConfig, useDebounced } from '../shared/ui.tsx';
 import { cents, money, time } from '../shared/format.ts';
@@ -20,7 +20,7 @@ function Pick({ pick, other }: { pick: (p: Person) => void; other: (m: 'momo' | 
     <div aria-live="polite" aria-busy={typing && !ready}>{typing && (found.error ? <ErrorNote e={found.error} /> : found.data?.rows.length ? <People rows={found.data.rows} pick={pick} /> : ready && <p className="mute">No one matches “{term}”. Check the spelling, or try their email or account number.</p>)}</div>
     {!typing && <Loaded q={list}>{d => <>{d.recent.length > 0 && <section><h2>Recent</h2><ul className="faces">{d.recent.map((p: Person) => <li key={p.id}><button type="button" aria-label={p.name} onClick={() => pick(p)}><Avatar name={p.name} photo={p.photo} size={60} /><span>{p.name.split(' ')[0]}</span></button></li>)}</ul></section>}
       {d.suggested.length > 0 && <section><h2>Saved</h2><People rows={d.suggested} pick={pick} /></section>}
-      <section><h2>Someone else</h2><ul className="people ways">{([['momo', 'Mobile money'], ['bank', 'Bank account']] as const).map(([m, l]) => { const joined = opt.data?.connected[m], off = joined && !opt.data.methods['transfer_' + m]; return <li key={m}><button type="button" disabled={!joined || off} onClick={() => other(m)}><span><b>{l}</b>{opt.data && !joined ? <small>{m === 'bank' ? 'No bank is connected yet' : 'Not connected yet'}</small> : off && <small>Not available right now</small>}</span><ChevronRight size={18} /></button></li>; })}</ul></section></>}</Loaded>}</div>;
+      <section><h2>Someone else</h2><ul className="people ways">{([['momo', 'Mobile money'], ['bank', 'Bank account']] as const).map(([m, l]) => { const joined = opt.data?.connected[m], off = joined && !opt.data.methods['transfer_' + m]; return <li key={m}><button type="button" disabled={!joined || off} onClick={() => other(m)}><span><b>{l}</b>{opt.data && !joined ? <small>{m === 'bank' ? 'No bank is connected yet' : 'Not connected yet'}</small> : off ? <small>Not available right now</small> : m === 'bank' && joined && <small>Up to 7 business days</small>}</span><ChevronRight size={18} /></button></li>; })}</ul></section></>}</Loaded>}</div>;
 }
 function Pay({ to, back, again }: { to: Person; back: () => void; again: () => void }) {
   const { me, refresh } = useMe(), cfg = useConfig(), ov = useApi('/overview'), a = useAction(), first = to.name.split(' ')[0];
@@ -31,8 +31,8 @@ function Pay({ to, back, again }: { to: Person; back: () => void; again: () => v
   useEffect(() => { if (a.error && a.error.code !== 'possible_duplicate' && step === 2) setPin(''); }, [a.error]);
   if (done) return <div className="stack slim sent"><div className="sent-top"><span className="sent-face"><Avatar name={to.name} photo={to.photo} size={88} /><i><Check size={20} strokeWidth={3} /></i></span><h1>{money(done.amount)} sent to {first}</h1><p>Your balance is now <b className="num">{money(done.balance)}</b></p></div>
     {cfg.emailLive && me.user.emailVerified ? <p className="mute center">A receipt is on its way to {me.user.email}. {first} was notified too.</p> : <Notice action={!me.user.emailVerified && <Link className="btn small ghost" to="/profile#contact">Verify email</Link>}>{me.user.emailVerified ? 'Email receipts are not set up yet.' : 'Verify your email address to get receipts by email.'} {first} was notified in the app.</Notice>}
-    <Rows items={[...(done.note ? [['Note', done.note] as [string, string]] : []), ['Fee', done.fee ? money(done.fee) : 'Free'], ['Date', time(done.createdAt)], ['Reference', done.reference]]} /><NudgePush />
-    <div className="two-btn"><Button kind="ghost" onClick={again}>Send another</Button><Link className="btn primary" to="/">Done</Link></div><a className="link self-center center" href={`/api/transactions/${done.id}/receipt.pdf`} download>Download receipt</a></div>;
+    <Rows items={[...(done.note ? [['Note', done.note] as [string, string]] : []), ['Fee', done.fee ? money(done.fee) : 'Free'], ['Arrived', 'Instantly'], ['Date', time(done.createdAt)], ['Reference', done.reference]]} /><NudgePush />
+    <div className="two-btn"><Button kind="ghost" onClick={again}>Send another</Button><Link className="btn primary" to="/">Done</Link></div><a className="btn ghost full" href={`/api/transactions/${done.id}/receipt.pdf`} download><Download size={18} />Download receipt</a></div>;
   return <Flow bare title={step === 1 ? 'Send money' : 'Check and send'} back={() => { a.setError(null); if (step === 1) back(); else setStep(1); }}>
     {!me.user.hasPin && <NeedPin />}<div className="to"><Avatar name={to.name} photo={to.photo} size={step === 1 ? 60 : 72} /><div><Who p={to} /></div></div>
     {step === 1 ? <Form className="pay" onSubmit={review}><Field label="Amount" error={short} hint={have !== undefined && `${money(have)} available`}><AmountPad autoFocus value={amt} onChange={setAmt} /></Field>

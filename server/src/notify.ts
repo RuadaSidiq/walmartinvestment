@@ -9,6 +9,7 @@ export const templateDefaults: Record<string, T> = {
   deposit_failed: ['Your deposit did not go through', 'Nothing was added to your wallet. You can try again.', true, false],
   withdrawal: ['You withdrew {amount}', 'The money was paid to {to}.', true, true],
   transfer_sent: ['You sent {amount} to {to}', 'The money has arrived.', true, false],
+  transfer_waiting: ['{amount} to {to} is being processed', 'It can take up to 7 business days to reach {bank}, by {date}. If the bank does not confirm it by then, the money goes back to your wallet.', true, false],
   transfer_received: ['{from} sent you {amount}', 'The money is in your wallet and ready to use.', true, true],
   transfer_failed: ['Your payment to {to} did not go through', 'The amount and the fee are back in your wallet.', true, true],
   funds_received: ['You received {amount}', 'The money is in your wallet and ready to use.', true, true],
@@ -28,7 +29,7 @@ export const templateDefaults: Record<string, T> = {
 };
 /** Notices about money show the amount large, with who it came from or went to. */
 const MONEY: Record<string, [NonNullable<Meta['dir']>, string]> = {
-  deposit: ['in', 'Added to your wallet'], deposit_failed: ['fail', 'Deposit not completed'], withdrawal: ['out', 'Withdrawn'], transfer_sent: ['out', 'Sent to {to}'], transfer_received: ['in', '{from} sent you'],
+  deposit: ['in', 'Added to your wallet'], deposit_failed: ['fail', 'Deposit not completed'], withdrawal: ['out', 'Withdrawn'], transfer_sent: ['out', 'Sent to {to}'], transfer_waiting: ['out', 'Processing, to {to}'], transfer_received: ['in', '{from} sent you'],
   transfer_failed: ['fail', 'Payment to {to} not completed'], funds_received: ['in', 'You received'], funds_removed: ['out', 'Taken from your wallet'], investment_confirmed: ['out', 'Invested in {product}'],
   investment_pending: ['out', 'Set aside for {product}'], investment_rejected: ['in', 'Back in your wallet'], investment_exit: ['in', 'Back from {product}'], payout: ['in', '{product} paid you'],
 };

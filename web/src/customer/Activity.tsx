@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
 import { useApi } from '../shared/api.ts';
 import { Avatar, Button, Empty, Field, Loaded, Pager, Rows, Status, Tabs, useDebounced } from '../shared/ui.tsx';
-import { money, time, TX } from '../shared/format.ts';
+import { day, money, time, TX } from '../shared/format.ts';
 import { TxRow } from './Home.tsx';
 import { useNews } from './App.tsx';
 export function Activity() {
@@ -19,7 +19,7 @@ export function Activity() {
 export function TxDetails({ t }: { t: any }) {
   return <><div className="tx-head">{t.person && <Avatar name={t.title} photo={t.person.photo} size={64} />}<Status s={t.status} /><strong className="num">{t.direction === 'in' ? '+' : '-'}{money(t.amount)}</strong><span className="mute">{t.title || TX[t.type]}</span></div>
     {t.failureReason && <p className="notice bad">{t.failureReason}{t.direction === 'out' && '. The money and fee are back in your wallet.'}</p>}
-    <Rows items={[['Type', TX[t.type]], ...(t.account ? [['Recipient account', t.account] as [string, string]] : []), ...(t.institution ? [['Provider', t.institution] as [string, string]] : []), ['Fee', money(t.fee)], ...(t.note ? [['Note', t.note] as [string, string]] : []), ['Date', time(t.createdAt)], ['Reference', t.reference]]} />
+    <Rows items={[['Type', TX[t.type]], ...(t.account ? [['Recipient account', t.account] as [string, string]] : []), ...(t.institution ? [[t.type === 'transfer_bank' || t.toBank ? 'Bank' : 'Provider', t.institution] as [string, string]] : []), ...(t.routing ? [['Routing number', t.routing] as [string, string]] : []), ...(t.expectedBy ? [['Expected by', day(t.expectedBy)] as [string, string]] : []), ['Fee', money(t.fee)], ...(t.note ? [['Note', t.note] as [string, string]] : []), ['Date', time(t.createdAt)], ['Reference', t.reference]]} />
     <a className="btn ghost full" href={`/api/transactions/${t.id}/receipt.pdf`} download><Download size={18} />Download receipt</a></>;
 }
 export function ActivityDetail() {

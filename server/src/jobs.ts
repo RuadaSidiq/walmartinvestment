@@ -2,6 +2,7 @@
 import { pool } from './db.ts';
 import { runReturns } from './returns.ts';
 import { deliverPush } from './push.ts';
+import { returnUnconfirmed } from './provider.ts';
 import { deliverEmails, emailLive } from './email.ts';
 /** One turn of the queues, for a host that only runs while it answers. Waits its turn, so nothing queued a moment ago is missed. */
 export async function deliverQueued() {
@@ -10,7 +11,7 @@ export async function deliverQueued() {
 }
 /** Safe to run at any time: each day's returns are only worked out once. */
 export async function daily() {
-  await runReturns(); await pool.query('DELETE FROM sessions WHERE expires_at<now()'); await pool.query('DELETE FROM webauthn_challenges WHERE expires_at<now()');
+  await runReturns(); await returnUnconfirmed(); await pool.query('DELETE FROM sessions WHERE expires_at<now()'); await pool.query('DELETE FROM webauthn_challenges WHERE expires_at<now()');
 }
 /** `active` lets a host that bills by use stop the short timers, and so the database, between visits. */
 export function startJobs(active = () => true) {
