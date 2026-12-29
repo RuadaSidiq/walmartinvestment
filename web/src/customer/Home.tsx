@@ -22,6 +22,7 @@ export function Home() {
   return <Loaded q={o}>{d => <div className="home">
     <section className="money-now"><h1>Hi {me.user.firstName}, you have</h1><strong className="num">{money(d.available)}</strong>{d.invested > 0 && <Link to="/portfolio">{money(d.invested)} invested <ChevronRight size={16} /></Link>}</section>
     <nav className="do" aria-label="Move money">{DO.map(([to, l, I]) => <Link key={to} to={to}><i><I size={22} /></i>{l}</Link>)}</nav>
+    {me.requests.map(r => <Link key={r.id} className="panel next" to={'/requests/' + r.id}><span><b>{r.title}</b><small>We need this from you</small></span><ChevronRight size={20} /></Link>)}
     <NextStep />
     <section className="latest"><header className="between"><h2>Recent</h2>{d.recent.length > 0 && <Link className="link" to="/activity">See all</Link>}</header>{d.recent.length ? <div className="panel tx-list">{d.recent.slice(0, 5).map((t: any) => <TxRow key={t.id} t={t} />)}</div> : <p className="panel mute">Payments you send and receive will show here.</p>}</section>
   </div>}</Loaded>;

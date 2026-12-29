@@ -18,8 +18,9 @@ import { Profile } from './Profile.tsx';
 import { Setup, setupStep } from './Setup.tsx';
 import { Welcome } from './Welcome.tsx';
 import { Support } from './Support.tsx';
+import { InfoRequest } from './Requests.tsx';
 import { Banner, Notifications, Popup } from './Notices.tsx';
-export type Me = { ask: { phone: boolean; address: boolean; dateOfBirth: boolean; ssn: boolean; idDocument: boolean }; popup?: { id: string; title: string; body: string; link: string | null } | null; user: any; unread: number; kyc: any; levels: any[]; limits: { perTx: number; daily: number; sendsPerDay: number; withdrawTx: number; withdrawDaily: number; maxBalance: number } };
+export type Me = { ask: { phone: boolean; address: boolean; dateOfBirth: boolean; ssn: boolean; idDocument: boolean }; requests: { id: string; title: string }[]; popup?: { id: string; title: string; body: string; link: string | null } | null; user: any; unread: number; kyc: any; levels: any[]; limits: { perTx: number; daily: number; sendsPerDay: number; withdrawTx: number; withdrawDaily: number; maxBalance: number } };
 const MeCtx = createContext<{ me: Me; refresh: () => Promise<void>; signOut: () => void; news: number }>(null!); export const useMe = () => useContext(MeCtx);
 /** Reloads a screen when something new happened to the account. */
 export function useNews(reload: () => void) { const { news } = useMe(), first = useRef(news); useEffect(() => { if (news !== first.current) reload(); }, [news]); }
@@ -63,7 +64,7 @@ export function App() {
       <Route path="/send" element={<Send />} /><Route path="/add" element={<AddMoney />} /><Route path="/withdraw" element={<Withdraw />} /><Route path="/receive" element={<Receive />} />
       <Route path="/invest" element={<InvestList />} /><Route path="/invest/:id" element={<Product />} /><Route path="/portfolio" element={<Portfolio />} /><Route path="/portfolio/:id" element={<PortfolioDetail />} />
       <Route path="/profile" element={<Profile />} /><Route path="/notifications" element={<Notifications />} />
-      <Route path="/welcome" element={<Welcome />} /><Route path="/support" element={<Support />} /><Route path="/finish-profile" element={<Finish />} /><Route path="/login" element={<Navigate to="/" replace />} /><Route path="/register" element={<Navigate to="/welcome" replace />} />
+      <Route path="/requests/:id" element={<InfoRequest key={loc.pathname} />} /><Route path="/welcome" element={<Welcome />} /><Route path="/support" element={<Support />} /><Route path="/finish-profile" element={<Finish />} /><Route path="/login" element={<Navigate to="/" replace />} /><Route path="/register" element={<Navigate to="/welcome" replace />} />
       <Route path="*" element={<Empty title="Page not found" action={<Link className="btn ghost" to="/">Go home</Link>} />} />
     </Routes></main></MeCtx.Provider>;
 }

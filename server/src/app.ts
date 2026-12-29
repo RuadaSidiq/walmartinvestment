@@ -33,6 +33,7 @@ export function createApp() {
   api.use(csrf, limit('api', 600, 60));
   api.use('/admin/media', express.json({ limit: '4mb' }));
   api.use('/kyc', express.json({ limit: '3mb' })); // two photos of an ID
+  api.use('/requests', express.json({ limit: '4200kb' })); // a photo or PDF staff asked for
   api.use(express.json({ limit: '100kb' }));
   api.get('/config', async (_q, res) => {
     const m = await getSetting('maintenance');

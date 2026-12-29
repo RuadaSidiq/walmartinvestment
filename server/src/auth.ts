@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { lock, many, one, pool, tx, type Tx } from './db.ts';
 import { actor, clearSession, customerAuth, hit, isDate, limit, loadSession, parse, startSession, text, uuid } from './http.ts';
-import { AppError, bad, conflict } from './errors.ts';
+import { AppError, bad, conflict, missing } from './errors.ts';
 import { checkTotp, codeHash, decrypt, encrypt, hashSecret, newTotpSecret, numericCode, refCode, verifySecret } from './crypto.ts';
 import { audit } from './audit.ts';
 import { notify, outbox } from './notify.ts';
@@ -182,8 +182,9 @@ p.get('/me', async (req, res) => {
   const unread = (await one(pool, 'SELECT count(*) n FROM notifications WHERE user_id=$1 AND read_at IS NULL', [req.user.id])).n;
   const kyc = await one(pool, 'SELECT status, reason, document_type, created_at FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [req.user.id]);
   // The oldest unread message from staff, shown as a pop-up until it is closed.
-  const popup = await one(pool, `SELECT id, title, body, link FROM notifications WHERE user_id=$1 AND kind='admin_message' AND read_at IS NULL AND created_at>now()-interval '14 days' ORDER BY id LIMIT 1`, [req.user.id]);
-  res.json({ popup: popup ?? null, user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, ask: await asks(), levels: s,
+  const popup = await one(pool, `SELECT id, title, body, link FROM notifications WHERE user_id=$1 AND kind IN ('admin_message','info_request') AND read_at IS NULL AND created_at>now()-interval '14 days' ORDER BY id LIMIT 1`, [req.user.id]);
+  const requests = await many(pool, `SELECT id, title FROM info_requests WHERE user_id=$1 AND status='open' ORDER BY created_at LIMIT 5`, [req.user.id]);
+  res.json({ popup: popup ?? null, requests, user: { ...safeUser(req.user), dateOfBirth: prof.date_of_birth, address: prof.address, city: prof.city, country: prof.country }, unread, kyc, ask: await asks(), levels: s,
     limits: await limitsFor(req.user) });
 });
 const allLevels = () => getSetting('levels');
@@ -293,6 +294,25 @@ p.post('/kyc', async (req, res) => {
 p.get('/notifications', async (req, res) => res.json({ rows: await many(pool, `SELECT n.*, p.photo FROM notifications n LEFT JOIN customer_profiles p ON p.user_id=(n.meta->>'personId')::uuid WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 100`, [req.user.id]) }));
 p.post('/notifications/:id/read', async (req, res) => { const id = String(req.params.id); if (/^\d{1,15}$/.test(id)) await pool.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND id=$2 AND read_at IS NULL', [req.user.id, id]); res.json({ ok: true }); });
 p.post('/notifications/read', async (req, res) => { await pool.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL', [req.user.id]); res.json({ ok: true }); });
+/** Something staff asked for. Only the person it was sent to can see or answer it, and only once. */
+p.get('/requests/:id', async (req, res) => {
+  const i = await one(pool, 'SELECT id, title, reason, status FROM info_requests WHERE id=$1 AND user_id=$2', [uuid(req.params.id), req.user.id]); if (!i) throw missing();
+  res.json(i);
+});
+p.post('/requests/:id', async (req, res) => {
+  hit('info:' + req.user.id, 20, 3600);
+  const id = uuid(req.params.id), d = parse(z.object({ text: z.string().trim().max(5000, 'Use 5,000 characters or fewer').default(''), file: z.object({ kind: z.enum(['jpg', 'pdf']), data: z.string().min(1).max(4_100_000, 'Use a smaller file') }).optional() }), req.body);
+  if (!d.text && !d.file) throw bad('Type your answer or add a file.');
+  let raw = d.file && Buffer.from(d.file.data, 'base64');
+  if (d.file?.kind === 'jpg') raw = cleanJpeg(raw!, 2000); else if (raw && raw.subarray(0, 5).toString('latin1') !== '%PDF-') throw bad('That file is not a PDF.');
+  await tx(async c => {
+    const i = await one(c, `UPDATE info_requests SET status='answered', answered_at=now(), answer_enc=$3, file_enc=$4, file_kind=$5 WHERE id=$1 AND user_id=$2 AND status='open' RETURNING id`, [id, req.user.id, d.text ? encrypt(d.text) : null, raw ? encrypt(raw.toString('base64')) : null, d.file?.kind ?? null]);
+    if (!i) throw conflict('This was already sent, or is no longer needed.');
+    await c.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND link=$2 AND read_at IS NULL', [req.user.id, '/requests/' + id]);
+    await audit(c, actor(req), 'info.answered', ['request', id], { file: d.file?.kind ?? null });
+  });
+  res.status(201).json({ ok: true });
+});
 /** Kept for staff in the admin, and mailed to the support address so someone can answer from their inbox. */
 p.post('/support', async (req, res) => {
   hit('support:' + req.user.id, 5, 3600);

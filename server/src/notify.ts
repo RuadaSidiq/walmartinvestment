@@ -27,6 +27,7 @@ export const templateDefaults: Record<string, T> = {
   payout_failed: ['Your payout is delayed', 'A payout from {product} has not been completed yet. Our team is working on it.', true, false],
   account_changed: ['Your account was updated', '{event}', true, false],
   admin_message: ['{title}', '{message}', true, false],
+  info_request: ['{title}', '{message}', true, false],
   support_reply: ['Support replied to you', '{message}', true, false],
   security: ['Security notice', '{event}. If this was not you, contact support.', true, true],
 };
@@ -55,6 +56,7 @@ const MAIL: Record<string, [subject: string, body: string, button?: string]> = {
   payout: ['You have received a payout of {amount}', 'You have received a payout from your investment in {product}. The money is available in your wallet now.'],
   payout_failed: ['Your payout from {product} is delayed', 'Your payout from {product} has not been completed yet. We are sorry for the delay. Our team is working on it, and you do not need to do anything.\n\n' + ASK, 'View my investment'],
   account_changed: ['An update to your {brand} account', '{event}\n\n' + ASK, 'View my account'],
+  info_request: ['We need some information from you', 'To continue looking after your {brand} account, we need the following from you.\n\n{title}\n{message}\n\nPlease sign in to send it. You can type your answer or upload a photo or PDF. To keep your information safe, please do not send it by email.', 'Send my answer'],
   support_reply: ['A reply from {brand} support', '{message}', 'View my messages'],
   security: ['Security notice for your {brand} account', '{event}.\n\nIf you were expecting this, there is nothing you need to do. If not, please contact us right away so we can help protect your account.', 'Review my account'],
 };

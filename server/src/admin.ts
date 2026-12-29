@@ -73,7 +73,8 @@ async function waiting(req: Request) {
   return one(pool, `SELECT CASE WHEN $1 THEN (SELECT count(*) FROM approval_requests WHERE status='pending' AND NOT ($2 AND requested_by=$3)) ELSE 0 END approvals,
     CASE WHEN $4 THEN (SELECT count(*) FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE p.kyc_status IN ('none','pending') AND NOT u.is_demo AND u.status='active') ELSE 0 END kyc,
     CASE WHEN $5 THEN (SELECT count(*) FROM support_messages WHERE status='open') ELSE 0 END support,
-    CASE WHEN $6 THEN (SELECT count(*) FROM transactions WHERE status='pending' AND provider='sandbox' AND metadata ? 'expectedBy') ELSE 0 END bank`, [may('treasury.approve'), own, req.admin.id, may('kyc.review'), may('support.answer'), may('treasury.send')]);
+    CASE WHEN $6 THEN (SELECT count(*) FROM transactions WHERE status='pending' AND provider='sandbox' AND metadata ? 'expectedBy') ELSE 0 END bank,
+    CASE WHEN $7 THEN (SELECT count(*) FROM info_requests WHERE status='answered') ELSE 0 END info`, [may('treasury.approve'), own, req.admin.id, may('kyc.review'), may('support.answer'), may('treasury.send'), may('customers.sensitive')]);
 }
 totpRoutes(r, 'admin_users', req => req.admin);
 r.post('/security/password', async (req, res) => {
@@ -223,6 +224,49 @@ r.post('/customers/:id/ssn', can('customers.sensitive'), async (req, res) => {
   const id = uuid(req.params.id), k = await one(pool, 'SELECT ssn_enc FROM kyc_records WHERE user_id=$1 AND ssn_enc IS NOT NULL ORDER BY created_at DESC LIMIT 1', [id]); if (!k) throw missing();
   await audit(pool, actor(req), 'customer.ssn_viewed', ['customer', id]);
   res.json({ ssn: decrypt(k.ssn_enc).replace(/\D/g, '').replace(/^(\d{3})(\d\d)(\d{4})$/, '$1-$2-$3') });
+});
+// ── Asking one customer for something ──
+const SECRET = /\b(password|passcode|pin|cvv|cvc|(one[- ]time|verification|security|6[- ]digit) code)s?\b/i;
+const REQUEST = `i.id, i.user_id, i.title, i.reason, i.status, i.file_kind, i.created_at, i.answered_at, a.name who, p.first_name||' '||p.last_name AS name, p.photo, p.account_number`;
+const REQUEST_FROM = 'info_requests i JOIN customer_profiles p ON p.user_id=i.user_id JOIN admin_users a ON a.id=i.admin_id';
+r.post('/customers/:id/requests', can('customers.sensitive'), async (req, res) => {
+  const id = uuid(req.params.id), safe = (label: string, min: number, max: number) => text(min, max, label).refine(v => !SECRET.test(v), 'Never ask a customer for a password, PIN or code');
+  const d = parse(z.object({ title: safe('What you need', 3, 80), reason: safe('Reason', 5, 1000), replaces: z.string().uuid().optional() }), req.body);
+  const n = await tx(async c => {
+    await lock(c, 'requests', id);
+    if (!await one(c, `SELECT 1 FROM users WHERE id=$1 AND status='active'`, [id])) throw missing('Customer not found, or suspended.');
+    if (await one(c, `SELECT 1 FROM info_requests WHERE user_id=$1 AND status='open' AND lower(title)=lower($2)`, [id, d.title])) throw conflict('You already asked for this, and they have not answered yet.');
+    if (d.replaces) await c.query(`UPDATE info_requests SET status='done', closed_by=$3, closed_at=now() WHERE id=$1 AND user_id=$2 AND status='answered'`, [d.replaces, id, req.admin.id]);
+    const n = await one(c, 'INSERT INTO info_requests(user_id,admin_id,title,reason) VALUES ($1,$2,$3,$4) RETURNING id', [id, req.admin.id, d.title, d.reason]);
+    await notify(c, id, 'info_request', { title: d.title, message: d.reason }, '/requests/' + n.id);
+    await audit(c, actor(req), 'info.requested', ['customer', id], { request: n.id, title: d.title, reason: d.reason }); return n;
+  });
+  res.status(201).json(n);
+});
+r.get('/requests', can('customers.sensitive'), async (req, res) => {
+  const w = new Where(); if (req.query.status) w.add('i.status=?', String(req.query.status));
+  res.json(await page(req, REQUEST, REQUEST_FROM, w, `(i.status='answered') DESC, i.created_at DESC`));
+});
+r.get('/requests/:id', can('customers.sensitive'), async (req, res) => {
+  const id = uuid(req.params.id), i = await one(pool, `SELECT ${REQUEST}, i.answer_enc FROM ${REQUEST_FROM} WHERE i.id=$1`, [id]); if (!i) throw missing();
+  const { answer_enc, ...out } = i; if (i.answered_at) await audit(pool, actor(req), 'info.viewed', ['customer', i.user_id], { request: id });
+  res.json({ ...out, answer: answer_enc && decrypt(answer_enc) });
+});
+r.get('/requests/:id/file', can('customers.sensitive'), async (req, res) => {
+  const id = uuid(req.params.id), i = await one(pool, 'SELECT user_id, file_kind, file_enc FROM info_requests WHERE id=$1 AND file_enc IS NOT NULL', [id]); if (!i) throw missing();
+  await audit(pool, actor(req), 'info.file_viewed', ['customer', i.user_id], { request: id });
+  // A PDF is only ever downloaded, never opened inside the admin.
+  if (i.file_kind === 'pdf') res.set('Content-Disposition', 'attachment; filename="answer.pdf"');
+  res.type(i.file_kind === 'pdf' ? 'application/pdf' : 'image/jpeg').send(Buffer.from(decrypt(i.file_enc), 'base64'));
+});
+r.post('/requests/:id/close', can('customers.sensitive'), async (req, res) => {
+  const id = uuid(req.params.id), { status } = parse(z.object({ status: z.enum(['done', 'cancelled']) }), req.body);
+  await tx(async c => {
+    const i = await one(c, `UPDATE info_requests SET status=$2, closed_by=$3, closed_at=now() WHERE id=$1 AND status=$4 RETURNING user_id`, [id, status, req.admin.id, status === 'done' ? 'answered' : 'open']); if (!i) throw conflict('This request has changed. Refresh the page.');
+    await c.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND link=$2 AND read_at IS NULL', [i.user_id, '/requests/' + id]);
+    await audit(c, actor(req), 'info.' + status, ['customer', i.user_id], { request: id });
+  });
+  res.json({ ok: true });
 });
 /** Everyone who signed up and cannot transact yet, whether or not they have filled in their profile. */
 r.get('/kyc', can('kyc.review'), async (req, res) => {
