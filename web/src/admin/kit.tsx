@@ -19,8 +19,8 @@ export function List({ path, filters = [], cols, to, empty, bump = 0 }: { path: 
     <Loaded q={q}>{r => <><Table cols={typeof cols === 'function' ? cols(q.reload) : cols} rows={r.rows} to={to} empty={empty} />{r.total > 0 && <p className="mute sm">{r.total} {r.total === 1 ? 'record' : 'records'}</p>}<Pager page={r.page} pages={r.pages} go={setPage} /></>}</Loaded></>;
 }
 /** Confirmation with an optional or required reason. */
-export function Ask({ title, children, action, danger, reason, close, run }: { title: string; children?: ReactNode; action: string; danger?: boolean; reason?: string; close: () => void; run: (reason: string) => Promise<unknown> }) {
-  const a = useAction(), [r, setR] = useState('');
+export function Ask({ title, children, action, danger, reason, start = '', close, run }: { title: string; children?: ReactNode; action: string; danger?: boolean; reason?: string; start?: string; close: () => void; run: (reason: string) => Promise<unknown> }) {
+  const a = useAction(), [r, setR] = useState(start);
   return <Modal title={title} onClose={close}><Form onSubmit={() => a.run(async () => { await run(r); close(); })}>{children}{reason && <Field label={reason} hint="At least 5 characters. Kept in the audit log."><textarea value={r} onChange={e => setR(e.target.value)} /></Field>}<ErrorNote e={a.error} /><div className="row"><Button type="submit" kind={danger ? 'danger' : 'primary'} busy={a.busy} disabled={!!reason && r.trim().length < 5}>{action}</Button><Button kind="ghost" onClick={close}>Cancel</Button></div></Form></Modal>;
 }
 /** One-click POST with toast; errors show as a toast too. */

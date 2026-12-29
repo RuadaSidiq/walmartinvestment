@@ -122,7 +122,7 @@ r.get('/customers/:id', can('customers.view'), async (req, res) => {
     ${see ? 'p.address, p.date_of_birth,' : ''} a.balance, a.id account_id FROM ${CUSTOMER} WHERE u.id=$1`, [id]);
   if (!u) throw missing('Customer not found.');
   const [kyc, tx, entries, inv, activity, flags, notes, files] = await Promise.all([
-    many(pool, 'SELECT * FROM kyc_records WHERE user_id=$1 ORDER BY created_at DESC', [id]),
+    many(pool, 'SELECT k.*, a.name reviewer FROM kyc_records k LEFT JOIN admin_users a ON a.id=k.reviewed_by WHERE k.user_id=$1 ORDER BY k.created_at DESC', [id]),
     many(pool, 'SELECT * FROM transactions WHERE user_id=$1 OR counterparty_user_id=$1 ORDER BY created_at DESC LIMIT 50', [id]),
     many(pool, 'SELECT e.id, e.side, e.amount, e.balance_after, j.description, j.created_at, t.reference FROM ledger_entries e JOIN ledger_journals j ON j.id=e.journal_id LEFT JOIN transactions t ON t.id=j.transaction_id WHERE e.account_id=$1 ORDER BY e.id DESC LIMIT 50', [u.account_id]),
     many(pool, `SELECT ${INVESTMENT} FROM ${INVESTMENT_FROM} WHERE i.user_id=$1 ORDER BY i.created_at DESC`, [id]),
@@ -218,9 +218,15 @@ r.get('/customers/:id/files/:file', can('customers.sensitive'), async (req, res)
   await audit(pool, actor(req), 'customer.id_viewed', ['customer', id], { side: f.side });
   res.type('image/jpeg').send(Buffer.from(decrypt(f.data_enc), 'base64'));
 });
+/** The full number, one person at a time. Each look is recorded. */
+r.post('/customers/:id/ssn', can('customers.sensitive'), async (req, res) => {
+  const id = uuid(req.params.id), k = await one(pool, 'SELECT ssn_enc FROM kyc_records WHERE user_id=$1 AND ssn_enc IS NOT NULL ORDER BY created_at DESC LIMIT 1', [id]); if (!k) throw missing();
+  await audit(pool, actor(req), 'customer.ssn_viewed', ['customer', id]);
+  res.json({ ssn: decrypt(k.ssn_enc).replace(/\D/g, '').replace(/^(\d{3})(\d\d)(\d{4})$/, '$1-$2-$3') });
+});
 /** Everyone who signed up and cannot transact yet, whether or not they have filled in their profile. */
 r.get('/kyc', can('kyc.review'), async (req, res) => {
-  const s = String(req.query.status || 'waiting'), w = new Where().add('p.kyc_status = ANY(?)', s === 'waiting' ? ['pending', 'none'] : [s]); w.add('NOT u.is_demo AND u.status=?', 'active');
+  const s = String(req.query.status || 'waiting'), w = new Where(); if (req.query.id) w.add('u.id=?', uuid(req.query.id)); else { w.add('p.kyc_status = ANY(?)', s === 'waiting' ? ['pending', 'none'] : [s]); w.add('NOT u.is_demo AND u.status=?', 'active'); }
   const list = await page(req, `u.id, u.email, u.phone, u.created_at, u.email_verified_at IS NOT NULL email_ok, p.first_name, p.last_name, p.photo, p.kyc_status, p.date_of_birth, p.address, p.city, p.country, (SELECT k.ssn_last4 IS NOT NULL OR EXISTS (SELECT 1 FROM identity_files f WHERE f.kyc_id=k.id) FROM kyc_records k WHERE k.user_id=u.id ORDER BY k.created_at DESC LIMIT 1) has_id,
     k.ssn_last4 IS NOT NULL has_ssn, k.reason last_reason, k.status last_status, EXISTS (SELECT 1 FROM identity_files f WHERE f.kyc_id=k.id) has_photo,
     (SELECT json_build_object('id',o.user_id,'name',o.first_name||' '||o.last_name) FROM customer_profiles o WHERE o.user_id<>u.id AND o.date_of_birth=p.date_of_birth AND (lower(o.first_name||' '||o.last_name)=lower(p.first_name||' '||p.last_name) OR EXISTS (SELECT 1 FROM kyc_records x WHERE x.user_id=o.user_id AND x.ssn_last4=k.ssn_last4)) LIMIT 1) twin,
@@ -244,18 +250,18 @@ function toCheck(p: any, on: Awaited<ReturnType<typeof asks>>): { text: string; 
   ].filter(x => !!x) as { text: string; ask?: string }[];
 }
 r.post('/kyc/:id/decide', can('kyc.review'), async (req, res) => {
-  const d = parse(z.object({ approve: z.boolean(), reason: z.string().trim().max(300).default('') }), req.body), id = uuid(req.params.id);
+  const d = parse(z.object({ approve: z.boolean(), reason: z.string().trim().max(300).default(''), checked: z.partialRecord(z.enum(['name', 'email', 'phone', 'dateOfBirth', 'address', 'ssn', 'front', 'back', 'photo']), z.boolean()).default({}) }), req.body), id = uuid(req.params.id);
   if (!d.approve && d.reason.length < 5) throw bad('Give the customer a reason.');
   await tx(async c => {
     await lock(c, 'kyc', id);
     const s = d.approve ? 'approved' : 'rejected', p = await one(c, 'SELECT kyc_status FROM customer_profiles WHERE user_id=$1 FOR UPDATE', [id]);
     if (!p) throw missing('Customer not found.');
     if (p.kyc_status === s || (!d.approve && p.kyc_status !== 'pending' && p.kyc_status !== 'none')) throw conflict('This person was already decided.');
-    const k = await c.query(`UPDATE kyc_records SET status=$2, reason=$3, reviewed_by=$4, reviewed_at=now() WHERE user_id=$1 AND status='pending'`, [id, s, d.reason || null, req.admin.id]);
-    if (!k.rowCount) await c.query(`INSERT INTO kyc_records(user_id,document_type,status,reason,reviewed_by,reviewed_at) VALUES ($1,'Profile details',$2,$3,$4,now())`, [id, s, d.reason || null, req.admin.id]);
+    const k = await c.query(`UPDATE kyc_records SET status=$2, reason=$3, reviewed_by=$4, reviewed_at=now(), checked=$5 WHERE user_id=$1 AND status='pending'`, [id, s, d.reason || null, req.admin.id, d.checked]);
+    if (!k.rowCount) await c.query(`INSERT INTO kyc_records(user_id,document_type,status,reason,reviewed_by,reviewed_at,checked) VALUES ($1,'Profile details',$2,$3,$4,now(),$5)`, [id, s, d.reason || null, req.admin.id, d.checked]);
     await c.query('UPDATE customer_profiles SET kyc_status=$2 WHERE user_id=$1', [id, s]);
     await notify(c, id, 'kyc_' + s, { reason: d.reason }, d.approve ? '/send' : '/finish-profile');
-    await audit(c, actor(req), 'kyc.' + s, ['customer', id], { previous: p.kyc_status, reason: d.reason });
+    await audit(c, actor(req), 'kyc.' + s, ['customer', id], { previous: p.kyc_status, reason: d.reason, checked: d.checked });
   });
   res.json({ ok: true });
 });
