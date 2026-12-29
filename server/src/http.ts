@@ -5,7 +5,7 @@ import { AppError, bad, denied } from './errors.ts';
 import { sha256, token, verifySecret } from './crypto.ts';
 import { isProd, config } from './config.ts';
 import { audit, type Actor } from './audit.ts';
-export type Session = { token_hash: string; user_id?: string; admin_id?: string; mfa_pending: boolean };
+export type Session = { token_hash: string; user_id?: string; admin_id?: string; mfa_pending: boolean; created_at: Date };
 declare global { namespace Express { interface Request { session?: Session; user?: any; admin?: any; perms?: Set<string>; rawBody?: string } } }
 
 export const parse = <S extends z.ZodType>(s: S, v: unknown): z.infer<S> => {

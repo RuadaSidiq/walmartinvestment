@@ -10,11 +10,10 @@ import { needsProfile } from './Finish.tsx';
 /** One statement line: who or which way, what and when, amount. */
 export const TxRow = ({ t }: { t: any }) => { const [d, m] = day(t.createdAt).split(' '), I = t.direction === 'in' ? ArrowDownLeft : ArrowUpRight; return <Link to={'/activity/' + t.id} className="tx pic">{t.person ? <Avatar name={t.title} photo={t.person.photo} size={42} /> : t.toBank ? <BankLogo name={t.institution} /> : <i className="way"><I size={20} /></i>}
   <span><b>{t.title || TX[t.type]}</b><small><time dateTime={t.createdAt}>{d} {m}</time>, {(t.person ? t.direction === 'in' ? 'received' : 'sent' : TX[t.type]).toLowerCase()}{t.status !== 'completed' && <em className={t.status}> {t.status}</em>}</small></span><b className={'num amt ' + (t.status === 'failed' ? 'struck' : t.direction)}>{t.direction === 'in' ? '+' : '-'}{money(t.amount)}</b></Link>; };
-/** Only the next thing to do, never the whole list. */
+/** A new customer has done every step before this page, so only a declined profile is left to fix. */
 function NextStep() {
   const { me: { user: u } } = useMe();
-  const steps: [string, string, boolean, string][] = [['Confirm your email', 'So we can email you when money moves', u.emailVerified, '/profile#contact'], ['Finish your profile', 'Takes a minute', !needsProfile(u), '/finish-profile'], ['Create a transaction PIN', 'You enter it each time you pay', u.hasPin, '/profile#security']], next = steps.find(s => !s[2]);
-  return next ? <Link className="panel next" to={next[3]}><span><b>{next[0]}</b><small>{next[1]}</small></span><ChevronRight size={20} /></Link> : <><NudgePush /><InstallCard /></>;
+  return needsProfile(u) ? <Link className="panel next" to="/finish-profile"><span><b>Finish your profile</b><small>Something needs changing</small></span><ChevronRight size={20} /></Link> : <><NudgePush /><InstallCard /></>;
 }
 const DO = [['/send', 'Send', ArrowUpRight], ['/add', 'Add', Plus], ['/receive', 'Receive', ArrowDownLeft], ['/withdraw', 'Withdraw', Landmark]] as const;
 export function Home() {

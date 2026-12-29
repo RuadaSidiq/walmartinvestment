@@ -38,11 +38,13 @@ async function customer(verified = true) {
   ok(await c.post('/security/pin', { pin: PIN, password: PW }));
   if (verified) { ok(await c.call('PATCH', '/me', { fullName: `${who(n)} Tester`, phone: '202555' + (1000 + n) }));
     for (const w of ['email', 'phone']) { const { code } = ok(await c.post(`/verify/${w}/send`)); ok(await c.post(`/verify/${w}/confirm`, { code })); }
-    ok(await c.post('/kyc', { ...PROFILE, phone: '(202) 555-' + (1000 + n) }));
+    ok(await kyc(c, { ...PROFILE, phone: '(202) 555-' + (1000 + n) }));
     ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); }
   return c;
 }
 const A: Record<string, Client> = {};
+/** Details come after a confirmed email. */
+const kyc = async (c: Client, body: unknown) => { const { id } = ok(await c.get('/me')).user; await pool.query('UPDATE users SET email_verified_at=coalesce(email_verified_at,now()) WHERE id=$1', [id]); return c.post('/kyc', body); };
 const wallet = async (c: any) => ok(await c.get('/overview')).available;
 const fund = async (c: any, amount: number) => ok(await A.finance.post('/treasury/move', { userId: c.id, direction: 'credit', amount, reason: 'Test funds' }));
 const product = (cat: string, o: object = {}) => ({ categoryId: cat, name: 'Test product', description: 'A product for tests', imageId: null, productType: 'fixed_term', minAmount: 1000, maxAmount: 10_000_000, capacity: 20_000_000, method: 'simple', rateBps: 1200, fixedReturn: 0, durationValue: 12, durationUnit: 'months', frequency: 'maturity', startDate: null, maturityDate: null, earlyExitAllowed: true, earlyExitMinDays: 0, earlyExitFeeBps: 200, risk: 'low', terms: 'Terms for the automated test product.', requiresApproval: false, autoPayout: false, ...o });
@@ -78,8 +80,8 @@ test('sign-up checks, and the profile is required before a first transaction', a
   const c = await customer(false), to = await customer(false); await fund(c, 50_000);
   const send = () => c.post('/transfers', { method: 'internal', account: to.acc, amount: 1000, pin: PIN });
   err(await send(), 403, 'profile_incomplete'); err(await c.post('/deposits', { method: 'bank', amount: 1000 }), 403, 'profile_incomplete'); err(await c.post('/withdrawals', { method: 'bank', account: '12345678', institution: 'Chase', amount: 100, pin: PIN }), 403, 'profile_incomplete');
-  for (const [o, f] of [[{ dateOfBirth: new Date().toISOString().slice(0, 10) }, 'dateOfBirth'], [{ dateOfBirth: '1990-02-31x' }, 'dateOfBirth'], [{ address: '' }, 'address'], [{ country: '' }, 'country'], [{ phone: '12' }, 'phone'], [{ phone: undefined }, 'phone']] as const) { const r = await c.post('/kyc', { ...PROFILE, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
-  ok(await c.post('/kyc', PROFILE)); err(await c.post('/kyc', PROFILE), 409); err(await send(), 403, 'awaiting_approval'); assert.ok(ok(await A.compliance.get('/kyc')).rows.some((r: any) => r.id === c.id && r.kyc_status === 'pending')); err(await A.support.post(`/kyc/${c.id}/decide`, { approve: true }), 403);
+  for (const [o, f] of [[{ dateOfBirth: new Date().toISOString().slice(0, 10) }, 'dateOfBirth'], [{ dateOfBirth: '1990-02-31x' }, 'dateOfBirth'], [{ address: '' }, 'address'], [{ country: '' }, 'country'], [{ phone: '12' }, 'phone'], [{ phone: undefined }, 'phone']] as const) { const r = await kyc(c, { ...PROFILE, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
+  ok(await kyc(c, PROFILE)); err(await kyc(c, PROFILE), 409); err(await send(), 403, 'awaiting_approval'); assert.ok(ok(await A.compliance.get('/kyc')).rows.some((r: any) => r.id === c.id && r.kyc_status === 'pending')); err(await A.support.post(`/kyc/${c.id}/decide`, { approve: true }), 403);
   ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); err(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true }), 409); ok(await send());
   // Someone who skipped the profile is still listed, and can be approved as they are.
   const s = await customer(false); await fund(s, 5_000); assert.ok(ok(await A.compliance.get('/kyc')).rows.some((r: any) => r.id === s.id && r.kyc_status === 'none')); ok(await A.super_admin.post(`/kyc/${s.id}/decide`, { approve: true })); ok(await s.post('/transfers', { method: 'internal', account: to.acc, amount: 1000, pin: PIN }));
@@ -211,7 +213,7 @@ test('automatic monthly payouts, approvals, capacity and early exit', async () =
   const p = race.find(r => r.status === 201)!.data; assert.equal(p.status, 'pending_approval'); const w = await wallet(c);
   ok(await A.investment_manager.post(`/investments/${p.id}/decide`, { approve: false, reason: 'Not suitable' })); assert.equal(await wallet(c), w + 600_000);
   const p2 = ok(await invest(c, q, 700_000)); ok(await A.investment_manager.post(`/investments/${p2.id}/decide`, { approve: true })); assert.equal(ok(await c.get('/investments/' + p2.id)).status, 'active');
-  err(await invest(await customer(false), q, 1000), 403, 'profile_incomplete'); const nk = await customer(false); ok(await nk.post('/kyc', { ...PROFILE, phone: '2025550111' })); err(await invest(nk, q, 1000), 403, 'awaiting_approval');
+  err(await invest(await customer(false), q, 1000), 403, 'profile_incomplete'); const nk = await customer(false); ok(await kyc(nk, { ...PROFILE, phone: '2025550111' })); err(await invest(nk, q, 1000), 403, 'awaiting_approval');
 });
 test('two-factor sign-in, reused code, password reset, lockout, suspension', async () => {
   const c = await customer(false), { secret } = ok(await c.post('/security/totp/setup')); const code = totpAt(secret, totpStep() - 1); ok(await c.post('/security/totp/enable', { code }));
@@ -245,13 +247,22 @@ test('pop-up messages: to one person, to everybody, and to someone whose payment
 test('approving: what is missing or wrong with each person is listed first', async () => {
   const c = await customer(false), row = async (id = c.id) => ok(await A.compliance.get('/kyc')).rows.find((r: any) => r.id === id), texts = async (id?: string) => (await row(id)).checks.map((x: any) => x.text);
   let t = await texts(); assert.ok(t.includes('Has not finished their profile')); assert.ok(t.includes('Missing: phone number, address and date of birth'), t.join('|'));
-  err(await c.post('/kyc', { ...PROFILE, dateOfBirth: new Date().toISOString().slice(0, 10) }), 400); assert.ok((await texts()).includes('Could not send their profile: You must be 18 or older'));
-  ok(await c.post('/kyc', { ...PROFILE, phone: '(202) 555-0177', dateOfBirth: '1971-03-09' })); t = await texts(); assert.ok(!t.some((x: string) => /Missing|not finished/.test(x)), t.join('|'));
+  err(await kyc(c, { ...PROFILE, dateOfBirth: new Date().toISOString().slice(0, 10) }), 400); assert.ok((await texts()).includes('Could not send their profile: You must be 18 or older'));
+  ok(await kyc(c, { ...PROFILE, phone: '(202) 555-0177', dateOfBirth: '1971-03-09' })); t = await texts(); assert.ok(!t.some((x: string) => /Missing|not finished/.test(x)), t.join('|'));
   const twin = await customer(false), n = await one(pool, 'SELECT first_name, last_name FROM customer_profiles WHERE user_id=$1', [c.id]); await pool.query('UPDATE customer_profiles SET first_name=$2, last_name=$3 WHERE user_id=$1', [twin.id, n.first_name, n.last_name]);
-  assert.equal((await row()).twin, null); ok(await twin.post('/kyc', { ...PROFILE, phone: '(202) 555-0178', dateOfBirth: '1971-03-09' })); assert.equal((await row()).twin.id, twin.id); assert.ok((await texts()).includes(`May already have an account: ${n.first_name} ${n.last_name}`));
+  assert.equal((await row()).twin, null); ok(await kyc(twin, { ...PROFILE, phone: '(202) 555-0178', dateOfBirth: '1971-03-09' })); assert.equal((await row()).twin.id, twin.id); assert.ok((await texts()).includes(`May already have an account: ${n.first_name} ${n.last_name}`));
   await pool.query('UPDATE users SET email_verified_at=NULL WHERE id=$1', [c.id]); assert.ok((await texts()).includes('Email address not confirmed'));
   ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: false, reason: 'The address is not complete.' })); const no = ok(await A.compliance.get('/kyc?status=rejected')).rows.find((r: any) => r.id === c.id); assert.ok(no.checks.some((x: any) => x.text === 'Declined before: The address is not complete.' && x.ask));
   ok(await A.compliance.post(`/kyc/${c.id}/decide`, { approve: true })); assert.deepEqual(ok(await A.compliance.get('/kyc?status=approved')).rows.find((r: any) => r.id === c.id).checks, []);
+});
+test('sign-up order: email, then details, then a PIN; a wrong email can be fixed only before it is confirmed', async () => {
+  const c = new Client(), email = 'order@test.example'; ok(await c.post('/register', { fullName: 'Order Tester', email: 'typo@test.example', password: PW, confirmPassword: PW }));
+  err(await c.post('/kyc', { ...PROFILE, phone: '(202) 555-0191' }), 403, 'confirm_email'); const old = ok(await c.post('/verify/email/send')).code;
+  err(await c.post('/me/email', { email, password: 'wrong' }), 403, 'wrong_password'); err(await c.post('/me/email', { email: 'user1@test.example', password: PW }), 409, 'exists'); ok(await c.post('/me/email', { email, password: PW })); err(await c.post('/verify/email/confirm', { code: old }), 400);
+  ok(await c.post('/verify/email/confirm', { code: ok(await c.post('/verify/email/send')).code })); err(await c.post('/me/email', { email: 'x@test.example', password: PW }), 409);
+  ok(await c.post('/kyc', { ...PROFILE, phone: '(202) 555-0191' })); const id = ok(await c.get('/me')).user.id;
+  await pool.query(`UPDATE sessions SET created_at=now()-interval '1 hour' WHERE user_id=$1`, [id]); err(await c.post('/security/pin', { pin: PIN }), 403, 'wrong_password');
+  await pool.query('UPDATE sessions SET created_at=now() WHERE user_id=$1', [id]); ok(await c.post('/security/pin', { pin: PIN })); err(await c.post('/security/pin', { pin: '1379' }), 403, 'wrong_password');
 });
 test('bank transfers need no connected bank: the team pays them by hand, one person at a time, with the bank confirmation', async () => {
   const a = await customer(), start = 500_000; await fund(a, start); ok(await flip('bank', false));
@@ -398,15 +409,15 @@ test('finishing a profile asks only for what is switched on; ID and SSN stay enc
   try {
     assert.deepEqual(ok(await c.get('/me')).ask, { phone: false, address: false, dateOfBirth: false, ssn: true, idDocument: true });
     const full = { ssn: '219-09-9999', idType: 'State ID', idFront: JPG, idBack: JPG };
-    for (const [o, f] of [[{ ssn: '000-12-3456' }, 'ssn'], [{ ssn: undefined }, 'ssn'], [{ idFront: undefined }, 'idFront'], [{ idBack: '' }, 'idBack']] as const) { const r = await c.post('/kyc', { ...full, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
-    err(await c.post('/kyc', { ...full, idFront: Buffer.from('<svg onload=x>').toString('base64') }), 400); ok(await c.post('/kyc', full));
+    for (const [o, f] of [[{ ssn: '000-12-3456' }, 'ssn'], [{ ssn: undefined }, 'ssn'], [{ idFront: undefined }, 'idFront'], [{ idBack: '' }, 'idBack']] as const) { const r = await kyc(c, { ...full, ...o }); err(r, 400); assert.ok(r.data.error.fields[f], f); }
+    err(await kyc(c, { ...full, idFront: Buffer.from('<svg onload=x>').toString('base64') }), 400); ok(await kyc(c, full));
     const raw = JSON.stringify(await many(pool, 'SELECT k.*, f.data_enc FROM kyc_records k JOIN identity_files f ON f.kyc_id=k.id WHERE k.user_id=$1', [c.id])); assert.ok(!raw.includes('219099999') && !raw.includes(JPG.slice(0, 20)));
     const seen = await A.compliance.get('/customers/' + c.id), k = ok(seen).kyc[0]; assert.equal(k.ssn_last4, '9999'); assert.ok(!JSON.stringify(seen.data).includes('ssn_enc":"')); assert.deepEqual(k.files.map((f: any) => f.side), ['front', 'back']);
     const file = `/customers/${c.id}/files/${k.files[0].id}`, img = await A.compliance.get(file); assert.equal(img.headers.get('content-type'), 'image/jpeg'); assert.equal(img.headers.get('cache-control'), 'no-store'); err(await A.support.get(file), 403); err(await c.get('/admin' + file), 401);
     const s = ok(await A.support.get('/customers/' + c.id)).kyc[0]; assert.equal(s.ssn_last4, null); assert.deepEqual(s.files, []); assert.ok(ok(await A.super_admin.get('/audit?q=id_viewed')).rows.length);
   } finally { for (const k of ['phone', 'address', 'dateOfBirth']) ok(await flip(k, true)); for (const k of ['ssn', 'idDocument']) ok(await flip(k, false)); }
-  const plain = await customer(false); ok(await plain.post('/kyc', { ...PROFILE, phone: '202-555-0123', ssn: '219099999', idFront: JPG })); assert.equal((await one(pool, 'SELECT ssn_enc FROM kyc_records WHERE user_id=$1', [plain.id])).ssn_enc, null, 'nothing is kept when it is off');
-  assert.equal(ok(await plain.get('/me')).user.phone, '+12025550123'); const dup = await customer(false), r = await dup.post('/kyc', { ...PROFILE, phone: '+1 (202) 555-0123' }); err(r, 409, 'exists'); assert.ok(r.data.error.fields.phone);
+  const plain = await customer(false); ok(await kyc(plain, { ...PROFILE, phone: '202-555-0123', ssn: '219099999', idFront: JPG })); assert.equal((await one(pool, 'SELECT ssn_enc FROM kyc_records WHERE user_id=$1', [plain.id])).ssn_enc, null, 'nothing is kept when it is off');
+  assert.equal(ok(await plain.get('/me')).user.phone, '+12025550123'); const dup = await customer(false), r = await kyc(dup, { ...PROFILE, phone: '+1 (202) 555-0123' }); err(r, 409, 'exists'); assert.ok(r.data.error.fields.phone);
 });
 test('support: a message reaches staff, and the answer reaches the customer', async () => {
   const c = await customer(), other = await customer(); err(await c.post('/support', { topic: 'A payment', message: 'short' }), 400); ok(await c.post('/support', { topic: 'A payment', message: 'My payment has not arrived yet.' }));

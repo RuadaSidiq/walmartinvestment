@@ -49,7 +49,9 @@ async function issueCode(c: Tx, user: { id: string; email: string; phone: string
   const code = numericCode();
   await c.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL', [user.id, purpose]);
   await c.query(`INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES ($1,$2,$3,now()+interval '15 minutes')`, [user.id, purpose, codeHash(user.id + purpose + code)]);
-  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone! : user.email, `Your ${BRAND} code`, `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes.`, { live: purpose !== 'phone', secret: true });
+  const who = await one(c, 'SELECT first_name FROM customer_profiles WHERE user_id=$1', [user.id]);
+  const [subject, intro] = purpose === 'reset' ? [`Reset your ${BRAND} password`, 'We received a request to reset your password. Enter this code to choose a new one.'] : [`Your ${BRAND} verification code`, 'Thank you for choosing us. Please enter this code to confirm your email address.'];
+  await outbox(c, purpose === 'phone' ? 'sms' : 'email', purpose === 'phone' ? user.phone! : user.email, subject, `Your ${BRAND} ${purpose === 'reset' ? 'password reset' : 'verification'} code is ${code}. It expires in 15 minutes. If you did not request it, you can safely ignore this message.`, { live: purpose !== 'phone', secret: true, meta: { hi: who?.first_name, intro } });
   return code;
 }
 /** The staff outbox never shows this code, sent or not, so staff cannot use it to take over a higher login. */
@@ -57,7 +59,7 @@ export async function issueAdminCode(c: Tx, a: { id: string; email: string }) {
   const code = numericCode();
   await c.query('UPDATE verification_codes SET used_at=now() WHERE admin_id=$1 AND used_at IS NULL', [a.id]);
   await c.query(`INSERT INTO verification_codes(admin_id,purpose,code_hash,expires_at) VALUES ($1,'reset',$2,now()+interval '15 minutes')`, [a.id, codeHash(a.id + 'reset' + code)]);
-  await outbox(c, 'email', a.email, ADMIN_CODE, `Your ${BRAND} administrator password reset code is ${code}. It expires in 15 minutes. If you did not ask for it, ignore this email.`, { live: true, secret: true, meta: { link: '/admin' } });
+  await outbox(c, 'email', a.email, ADMIN_CODE, `Your ${BRAND} administrator password reset code is ${code}. It expires in 15 minutes. If you did not request it, you can safely ignore this email.`, { live: true, secret: true, meta: { link: '/admin', intro: 'We received a request to reset your administrator password. Enter this code on the admin page to choose a new one.' } });
 }
 export async function useCode(userId: string, purpose: string, code: string, owner: 'user_id' | 'admin_id' = 'user_id') {
   const r = await one(pool, `UPDATE verification_codes SET attempts=attempts+1 WHERE id=(SELECT id FROM verification_codes
@@ -196,9 +198,25 @@ p.patch('/me', async (req, res) => {
   });
   res.json({ ok: true });
 });
+/** Only for an address nobody has confirmed yet, so a typing mistake at sign-up does not lock anyone out. */
+p.post('/me/email', async (req, res) => {
+  const d = parse(z.object({ email: newCustomer.shape.email, password: z.string().max(128) }), req.body);
+  if (req.user.email_verified_at) throw conflict('Your email is confirmed. Contact support to change it.');
+  hit('email:' + req.user.id, 5, 3600);
+  if (!await verifySecret(d.password, req.user.password_hash)) throw new AppError(403, 'wrong_password', 'Your password is not correct.');
+  if (await one(pool, 'SELECT 1 FROM users WHERE email=$1 AND id<>$2', [d.email, req.user.id])) throw conflict('An account already uses that email.', 'exists');
+  await tx(async c => {
+    if (!(await c.query('UPDATE users SET email=$2 WHERE id=$1 AND email_verified_at IS NULL', [req.user.id, d.email])).rowCount) throw conflict('Your email is confirmed. Contact support to change it.');
+    await c.query(`UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL`, [req.user.id]); // a code sent to the old address proves nothing about the new one
+    await audit(c, actor(req), 'customer.email_changed');
+  });
+  res.json({ ok: true });
+});
 p.post('/verify/:what/send', async (req, res) => {
   const what = parse(z.enum(['email', 'phone']), req.params.what);
   if (what === 'phone' && !req.user.phone) throw conflict('Add a phone number first.');
+  // Opening the page again, as phones do after a look at the inbox, must not cancel the code already sent.
+  if (req.body?.auto && what === 'email' && deliverable(req.user.email) && await one(pool, `SELECT 1 FROM verification_codes WHERE user_id=$1 AND purpose='email' AND used_at IS NULL AND attempts<5 AND expires_at>now()+interval '3 minutes'`, [req.user.id])) return void res.json({ sent: true });
   hit('verify:' + req.user.id, 6, 900);
   const code = await tx(c => issueCode(c, req.user, what));
   // Shown on screen only when nothing is really sent; otherwise it would prove nothing.
@@ -212,11 +230,13 @@ p.post('/verify/:what/confirm', async (req, res) => {
   res.json({ ok: true });
 });
 p.post('/security/pin', async (req, res) => {
-  const d = parse(z.object({ pin: pinRule, password: z.string().max(128) }), req.body);
+  const d = parse(z.object({ pin: pinRule, password: z.string().max(128).default('') }), req.body);
+  // The first PIN straight after signing in needs no password again.
+  const fresh = !req.user.pin_hash && Date.now() - new Date(req.session!.created_at).getTime() < 30 * 60_000;
   hit('pin:' + req.user.id, 8, 900);
-  if (!await verifySecret(d.password, req.user.password_hash)) throw new AppError(403, 'wrong_password', 'Your password is not correct.');
+  if (!fresh && !await verifySecret(d.password, req.user.password_hash)) throw new AppError(403, 'wrong_password', d.password ? 'Your password is not correct.' : 'Enter your password to save the PIN.');
   await pool.query('UPDATE users SET pin_hash=$2, failed_pins=0, pin_locked_until=NULL WHERE id=$1', [req.user.id, await hashSecret(d.pin)]);
-  await notify(pool, req.user.id, 'security', { event: 'Your transaction PIN was set' });
+  if (req.user.pin_hash) await notify(pool, req.user.id, 'security', { event: 'Your transaction PIN was changed' });
   await audit(pool, actor(req), 'security.pin_set');
   res.json({ ok: true });
 });
@@ -245,8 +265,9 @@ p.delete('/security/sessions', async (req, res) => {
 });
 const ssnRule = z.string().transform(s => s.replace(/\D/g, '')).pipe(z.string().regex(/^(?!000|666|9)\d{3}(?!00)\d{2}(?!0000)\d{4}$/, 'Enter the 9 digits of your Social Security number'));
 const idPhoto = (side: string) => z.string({ error: `Add a photo of the ${side}` }).min(1, `Add a photo of the ${side}`).max(1_400_000, 'Use a smaller picture');
-/** Second stage of sign-up, asking only for what is switched on in Settings. Skippable, but requireProfile refuses transactions until it is done and approved. */
+/** Second stage of sign-up, asking only for what is switched on in Settings. It cannot be skipped, and comes after the email is confirmed. requireProfile refuses transactions until it is approved. */
 p.post('/kyc', async (req, res) => {
+  if (!req.user.email_verified_at) throw new AppError(403, 'confirm_email', 'Confirm your email first.');
   const today = new Date(), adult = new Date(Date.UTC(today.getUTCFullYear() - 18, today.getUTCMonth(), today.getUTCDate())).toISOString().slice(0, 10), ask = await asks();
   // Anything not asked for is dropped here, so it is never stored.
   const d = parse(z.object({

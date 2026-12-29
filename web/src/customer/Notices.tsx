@@ -25,7 +25,7 @@ export function Popup({ n }: { n: { id: string; title: string; body: string; lin
 }
 export function Notifications() {
   const q = useApi('/notifications'), { refresh, me } = useMe(); useNews(q.reload);
-  const row = (n: any) => <><Face n={n} /><span><b>{n.title}</b>{n.meta.note && <q>{n.meta.note}</q>}<small>{n.body}</small><time dateTime={n.created_at}>{time(n.created_at)}</time></span><Amount m={n.meta} /></>;
+  const row = (n: any) => <><Face n={n} /><span><b>{n.title}</b>{n.meta.note && <q>{n.meta.note}</q>}<small>{n.body}</small>{n.kind !== 'welcome' && <time dateTime={n.created_at}>{time(n.created_at)}</time>}</span><Amount m={n.meta} /></>;
   return <div className="stack narrow"><div className="between"><h1>Notifications</h1>{me.unread > 0 && <Button small kind="ghost" onClick={async () => { await api('/notifications/read', { body: {} }); await Promise.all([refresh(), q.reload()]); }}><Check size={16} />Mark all read</Button>}</div>
     <Loaded q={q}>{d => d.rows.length ? <ul className="panel notes">{d.rows.map((n: any) => <li key={n.id} className={n.read_at ? '' : 'new'}>{n.link ? <Link to={n.link}>{row(n)}</Link> : <div>{row(n)}</div>}</li>)}</ul> : <Empty title="No notifications" />}</Loaded></div>;
 }

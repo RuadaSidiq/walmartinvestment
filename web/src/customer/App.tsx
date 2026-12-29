@@ -15,6 +15,7 @@ import { InvestList, Product } from './Invest.tsx';
 import { Portfolio, PortfolioDetail } from './Portfolio.tsx';
 import { Finish } from './Finish.tsx';
 import { Profile } from './Profile.tsx';
+import { Setup, setupStep } from './Setup.tsx';
 import { Welcome } from './Welcome.tsx';
 import { Support } from './Support.tsx';
 import { Banner, Notifications, Popup } from './Notices.tsx';
@@ -42,11 +43,15 @@ export function App() {
     if (unread === undefined) return; const was = seen.current; seen.current = unread; if (was === null || unread <= was) return;
     setNews(n => n + 1); api('/notifications').then(d => { const n = d.rows[0]; if (n && !n.read_at && /^(transfer_received|transfer_failed|deposit_failed|funds_|payout|support_reply|account_changed|kyc_|investment_rejected)/.test(n.kind)) setPop(n); }).catch(() => {});
   }, [unread, me]);
+  // Whoever has just finished the required steps goes on to the ones that can be skipped.
+  const todo = q.data && !out ? setupStep(q.data.user) : undefined, wasTodo = useRef(false);
+  useEffect(() => { if (todo) wasTodo.current = true; else if (todo === null && wasTodo.current) { wasTodo.current = false; nav('/welcome', { replace: true }); } }, [todo]);
   const signedIn = async () => { await q.reload(); setOut(false); setFresh(true); };
   if (cfg.maintenance) return <main className="center-page"><Empty title="We will be back soon">{cfg.maintenance}</Empty></main>;
   if (out || q.error?.status === 401) return loc.pathname === '/' ? <Landing /> : <Auth key={loc.pathname === '/register' ? 'r' : 'l'} start={loc.pathname === '/register' ? 'register' : 'login'} done={signedIn} />;
   if (!q.data) return <main className="center-page">{q.error ? <Failed error={q.error.message} retry={q.reload} /> : <Spinner />}</main>;
   const signOut = async () => { await pushOff(false).catch(() => {}); await api('/logout', { body: {} }).catch(() => {}); setOut(true); };
+  if (todo) return <MeCtx.Provider value={{ me: q.data, refresh: q.reload, signOut, news }}><Setup /></MeCtx.Provider>;
   return <MeCtx.Provider value={{ me: q.data, refresh: q.reload, signOut, news }}>
     <header className="top"><div><Link to="/" aria-label="Home"><Logo /></Link>
       <nav aria-label="Main">{NAV.map(([to, l, I]) => <NavLink key={to} to={to} end={to === '/'} className={to === '/send' ? 'mid' : ''}><i><I size={21} /></i>{l}</NavLink>)}</nav>
